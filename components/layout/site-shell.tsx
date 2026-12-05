@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import { Band } from "@/components/layout/Band";
 import { cn } from "@/lib/utils";
 
 interface SiteShellProps {
@@ -8,6 +9,8 @@ interface SiteShellProps {
   className?: string;
   contentClassName?: string;
   useMain?: boolean;
+  /** The strip of light across the top; off on a page that draws its own light. */
+  band?: boolean;
 }
 
 export function SiteShell({
@@ -15,17 +18,19 @@ export function SiteShell({
   className,
   contentClassName,
   useMain = true,
+  band = true,
 }: SiteShellProps) {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground",
+        "relative isolate flex min-h-screen flex-col bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground",
         className
       )}
     >
+      {band && <Band />}
       <Header />
       {useMain ? (
-        <main className={cn("flex-grow pt-[72px] sm:pt-[80px]", contentClassName)}>{children}</main>
+        <main className={cn("relative z-[1] flex-grow pt-[72px] sm:pt-[80px]", contentClassName)}>{children}</main>
       ) : (
         children
       )}

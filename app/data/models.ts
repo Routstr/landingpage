@@ -8,6 +8,7 @@ export interface PerRequestLimits {
 }
 
 import {
+  canFetchFromThisPage,
   fetchProvidersList,
   getPrimaryHttpEndpoint,
   getProviderNonStagingEndpoints,
@@ -55,6 +56,8 @@ export interface Model {
   alias_ids?: readonly string[];
   /** True when the node published no sats_pricing (the zeros are filler). */
   sats_unpriced?: boolean;
+  /** True when the node says the model can reason before it answers. */
+  reasons?: boolean;
   top_provider?: {
     context_length: number;
     max_completion_tokens: number | null;
@@ -97,6 +100,7 @@ type RawModel = {
   sats_pricing?: Partial<Model["sats_pricing"]>;
   per_request_limits?: PerRequestLimits | null;
   alias_ids?: unknown;
+  reasoning?: unknown;
 };
 
 function isUnknownProviderName(name: string): boolean {
@@ -173,7 +177,7 @@ export async function fetchModels(
         let providerModels: Model[] = [];
         let fetchedVersion = p.version;
 
-        if (primary) {
+        if (primary && canFetchFromThisPage(primary)) {
           const base = normalizeEndpointForFetch(primary).replace(/\/$/, "");
 
           // Fetch models and info in parallel
@@ -259,6 +263,7 @@ export async function fetchModels(
                       )
                     : undefined,
                   sats_unpriced: !rawModel.sats_pricing,
+                  reasons: Boolean(rawModel.reasoning),
                   top_provider: {
                     context_length: contextLength,
                     max_completion_tokens: null,
@@ -399,24 +404,6 @@ export function getPopularModels(
       return b.created - a.created;
     })
     .slice(0, count);
-}
-
-// Get a model id for example usage
-export function getExampleModelId(): string {
-  // Find a model from a well-known provider for examples
-  const candidates = models.filter(
-    (model) =>
-      model.name.toLowerCase().includes("qwen") ||
-      model.name.toLowerCase().includes("gemini") ||
-      model.name.toLowerCase().includes("glm")
-  );
-
-  if (candidates.length > 0) {
-    return candidates[0].id;
-  }
-
-  // Fallback to first model if no good candidates
-  return models.length > 0 ? models[0].id : "qwen/qwen3-14b";
 }
 
 // Get provider by ID

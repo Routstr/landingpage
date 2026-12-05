@@ -63,11 +63,13 @@ For teams, route through **routstrd-remote** (Bearer `sk-...` tokens, per-member
 
 ```bash
 routstrd remote <your-instance>   # connect to a hosted instance
-routstrd npubs register           # first user registers as admin
-routstrd npubs add <member-npub>  # admin grants a teammate access
+routstrd npubs whoami             # your npub
+# first admin, once: the one-time token is printed in the server log at startup
+curl <your-instance>/npubs -H 'x-routstr-bootstrap-token: <token>' -d '{"npub": "<your-npub>", "name": "<you>"}'
+routstrd npubs add <member-npub> --name <name> --limit-sats 50000   # admin adds a teammate, 50,000 sats a month
 ```
 
-More: <https://github.com/routstr/routstrd-remote>
+More: <https://github.com/Routstr/routstrd-remote>
 
 ## Notes & safety
 
