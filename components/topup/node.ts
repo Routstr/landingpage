@@ -28,6 +28,12 @@ export function cleanNode(raw: string): string | null {
 
 export const hostOf = (node: string) => node.replace(/^https?:\/\//, "");
 
+/** The key a node made from a Cashu token used as a key: "sk-" and the token's sha256, as routstr-core makes it. */
+export async function keyOfToken(token: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return "sk-" + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** A node that announces 0.5 or later pays out to a Lightning address; an older one gives a token. */
 export function paysAddresses(version: string | null): boolean {
   const found = version?.match(/(\d+)\.(\d+)/);

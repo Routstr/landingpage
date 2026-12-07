@@ -11,6 +11,7 @@ import {
   ask,
   cleanNode,
   hostOf,
+  keyOfToken,
   NodeError,
   paysAddresses,
   type Created,
@@ -31,6 +32,8 @@ const NO_NODE = "";
 const KEPT = "routstr_topup_kept";
 const AMOUNTS = [1000, 5000, 21000];
 const MOST = 1_000_000;
+/** How long after its hour a node still takes the payment of an expired invoice (routstr-core's grace). */
+const GRACE = 86_400;
 
 type Card =
   | {
@@ -59,10 +62,11 @@ type Card =
   /** A take-out the node was asked for and whose answer has not come: kept, so it can be asked again. */
   | { kind: "out"; node: string; to: string | null }
   | { kind: "sent"; sats: number; to: string; done: boolean };
+type InvoiceCard = Extract<Card, { kind: "invoice" }>;
 type Look =
   | { at: string; state: "ok"; sats: number; spent: number }
   | { at: string; state: "unknown" | "down" | "old" };
-type Busy = "invoice" | "token" | "out" | null;
+type Busy = "invoice" | "paid" | "token" | "out" | null;
 
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const toSats = (msats: number) => Math.floor(msats / 1000);
@@ -167,8 +171,16 @@ export function TopUp() {
   const [other, setOther] = useState("");
   const [pasting, setPasting] = useState(false);
   const [token, setToken] = useState("");
+  /** A Cashu token typed as the key, and the key a node makes of it. */
+  const [tokenKey, setTokenKey] = useState<{ key: string; token: string } | null>(null);
   const [address, setAddress] = useState("");
+  /** A link's key for a node that already has another key here: kept aside until the visitor picks it. */
+  const [offer, setOffer] = useState<{ node: string; key: string } | null>(null);
   const [card, setCard] = useState<Card | null>(null);
+  /** Why the last check of an invoice failed, so a node that keeps failing does not look like a payment on its way. */
+  const [heard, setHeard] = useState<{ id: string; text: string } | null>(null);
+  /** The expired invoice whose day of grace is over: no longer watched. */
+  const [over, setOver] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
   const [say, setSay] = useState("");
   const [copied, setCopied] = useState("");
@@ -225,6 +237,24 @@ export function TopUp() {
     change((now) =>
       now.keys[node] === undefined ? { ...now, drafts: put(now.drafts, node, value) } : { ...now, keys: put(now.keys, node, value) }
     );
+  /* A Cashu token used as a key, as the old page and the OpenClaw kit did: the node knows it by the
+     key it made of it, so that key is what is kept and asked about. Nothing is spent by typing it. */
+  const typeKey = async (value: string) => {
+    // a token wrapped by a chat or mail app is read whole, as a pasted token is
+    const token = value.replace(/\s+/g, "");
+    // hashing needs https (or localhost): without it the token stays as typed, and is "Not a key"
+    const made = token.startsWith("cashu") ? await keyOfToken(token).catch(() => null) : null;
+    if (!made) return setKey(value);
+    setTokenKey({ key: made, token });
+    setKey(made);
+  };
+  // the node has never seen the token as a key: its sats can still make a new key here
+  const tokenAsNew = (from: { token: string }) => {
+    setToken(from.token);
+    setPasting(true);
+    setTab("add");
+    setKey("");
+  };
   const pickNode = (url: string) => {
     pickedNow.current = url;
     setNode(url);
@@ -263,8 +293,12 @@ export function TopUp() {
     const params = new URLSearchParams(location.search);
     const linkNode = cleanNode(params.get("provider_url") ?? "");
     const linkKey = params.get("apikey")?.trim();
-    if (linkKey && linkNode) all[linkNode] = linkKey;
-    else if (linkKey) kept[NO_NODE] = linkKey;
+    // a link never replaces a different key kept here: that one may be the only way to its sats
+    const slot = linkNode ? all : kept;
+    const where = linkNode ?? NO_NODE;
+    const here = linkNode ? all[linkNode] || kept[linkNode] : kept[NO_NODE];
+    if (linkKey && here && here !== linkKey) setOffer({ node: where, key: linkKey });
+    else if (linkKey) slot[where] = linkKey;
     // a link's key shows at once: on its node, or with none picked until its node is
     if (linkKey || linkNode) picked = linkNode ?? "";
     if (params.has("apikey") || params.has("provider_url")) history.replaceState(history.state, "", location.pathname);
@@ -304,7 +338,7 @@ export function TopUp() {
   useEffect(() => {
     if (!ready) return;
     const keep =
-      (card?.kind === "invoice" && card.state !== "expired") ||
+      card?.kind === "invoice" ||
       card?.kind === "token" ||
       card?.kind === "key" ||
       card?.kind === "out";
@@ -369,48 +403,78 @@ export function TopUp() {
   // while it counts up, a screen reader waits and then reads the new balance once
   const [balance, counting] = useCount(known?.sats ?? null, at);
 
-  // an invoice is watched until the node says it is paid; the node adds the sats even if this page is closed
-  const waiting = card?.kind === "invoice" && card.state !== "expired" ? card : null;
+  /* What a node said about an invoice. Done once it is paid (a new key's only once the key comes with it);
+     otherwise the card shows the state the node gave. Answers "paid", or that state. */
+  const settle = useCallback(
+    (invoice: InvoiceCard, found: InvoiceStatus): "paid" | InvoiceCard["state"] => {
+      if (found.status === "paid" && (!invoice.create || found.api_key)) {
+        if (found.api_key && invoice.create) gotKey(invoice.node, found.api_key);
+        else {
+          setCard({ kind: "added", sats: invoice.sats, node: invoice.node });
+          setTick((n) => n + 1);
+        }
+        return "paid";
+      }
+      const state =
+        found.status === "expired"
+          ? "expired"
+          : found.status === "reconciliation_required"
+            ? "stuck"
+            : found.status === "pending"
+              ? invoice.state === "expired"
+                ? "expired"
+                : "waiting"
+              : "landing";
+      if (state !== invoice.state) setCard({ ...invoice, state });
+      return state;
+    },
+    [gotKey]
+  );
+
+  /* An invoice is watched until the node says it is paid; the node adds the sats even if this page is closed.
+     One past its hour is still watched, seldom, for the day the node still takes a late payment. */
+  const watched = card?.kind === "invoice" ? card : null;
   useEffect(() => {
-    if (!waiting) return;
+    if (!watched) return;
     let live = true;
     let timer = 0;
     const check = async () => {
+      // past the day the node still takes a late payment, only "I paid it" asks again
+      if (watched.state === "expired" && Date.now() / 1000 > watched.until + GRACE) return setOver(watched.id);
       try {
-        const found = await ask<InvoiceStatus>(waiting.node, `/v1/balance/lightning/invoice/${waiting.id}/status`);
+        const found = await ask<InvoiceStatus>(watched.node, `/v1/balance/lightning/invoice/${watched.id}/status`);
         if (!live) return;
-        // a new key's invoice is done only when the key comes with it
-        if (found.status === "paid" && (!waiting.create || found.api_key)) {
-          if (found.api_key && waiting.create) gotKey(waiting.node, found.api_key);
-          else {
-            setCard({ kind: "added", sats: waiting.sats, node: waiting.node });
-            refresh();
-          }
-          return;
-        }
-        const next =
-          found.status === "expired"
-            ? "expired"
-            : found.status === "reconciliation_required"
-              ? "stuck"
-              : found.status === "pending"
-                ? "waiting"
-                : "landing";
-        if (next !== waiting.state) return setCard({ ...waiting, state: next });
-      } catch {
-        // the node did not answer this time; ask again
+        setHeard(null);
+        // a new state makes a new card, and the watch starts again from it
+        if (settle(watched, found) !== watched.state) return;
+      } catch (error) {
+        if (!live) return;
+        const said = error instanceof NodeError && error.status ? error.message : `${hostOf(watched.node)} did not answer.`;
+        setHeard({ id: watched.id, text: said });
       }
-      // long past its time and still no word: keep asking (a late payment must not be lost), but seldom
+      const now = Date.now() / 1000;
+      // long past its time and still no word: keep asking (a late payment must not be lost), but seldom;
       // one the operator has to finish is asked about seldom too
-      const seldom = waiting.state === "stuck" || Date.now() / 1000 > waiting.until + 60;
+      const seldom = watched.state === "stuck" || watched.state === "expired" || now > watched.until + 60;
       if (live) timer = window.setTimeout(check, seldom ? 30_000 : 3000);
     };
-    timer = window.setTimeout(check, 1500);
+    timer = window.setTimeout(check, watched.state === "expired" ? 0 : 1500);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [waiting, gotKey]);
+  }, [watched, settle]);
+
+  /* "I paid it": the node looks for the payment of this invoice now, past its day too. */
+  const recover = (invoice: InvoiceCard) =>
+    run("paid", async () => {
+      const found = await ask<InvoiceStatus>(invoice.node, "/v1/balance/lightning/recover", {
+        body: { bolt11: invoice.bolt11 },
+        wait: 60_000,
+      });
+      const state = settle(invoice, found);
+      if (state === "expired" || state === "waiting") setSay(`${hostOf(invoice.node)} has no payment for this invoice yet.`);
+    });
 
   const listedNode = listed.find((item) => item.url === node);
   const addresses = paysAddresses(listedNode?.version ?? null);
@@ -426,7 +490,7 @@ export function TopUp() {
         ? "Save the new key first, then go on."
         : card?.kind === "out"
           ? "A take-out is not finished. Ask the node again first."
-          : card?.kind === "invoice" && card.create && card.state !== "expired"
+          : card?.kind === "invoice" && card.create
             ? card.state === "stuck"
               ? "Your new key comes with this invoice, once its node has finished it."
               : "Your new key comes with this invoice. Drop it to start again."
@@ -524,6 +588,9 @@ export function TopUp() {
         // the node said no, and is not at it already: nothing went out, so there is nothing to ask for again
         const said = error instanceof NodeError ? error : null;
         if (said && said.status >= 400 && said.status < 500 && said.code !== "refund_in_progress") setCard(null);
+        // the node may have paid out all the same: the balance shown is asked again before "Not now" is offered
+        setLook(null);
+        refresh();
         throw error;
       }
       const sats = paid.sats ? Number(paid.sats) : toSats(Number(paid.msats ?? 0));
@@ -566,11 +633,18 @@ export function TopUp() {
       </>,
     ],
     nokey: ["No key yet.", `Pay ${host} and it gives you one.`],
-    bad: ["Not a key.", "A key starts with sk-."],
+    bad: ["Not a key.", "A key starts with sk-. A Cashu token you used as a key works too."],
     checking: ["Checking…", `Asking ${host}.`],
     unknown: [
       "Key not found.",
-      own === undefined && !drafts[NO_NODE] ? (
+      tokenKey?.key === key ? (
+        <>
+          {host} has not had this Cashu token as a key.{" "}
+          <button type="button" onClick={() => tokenAsNew(tokenKey)}>
+            Add its sats as a new key
+          </button>
+        </>
+      ) : own === undefined && !drafts[NO_NODE] ? (
         <>
           {host} does not know this key. Is it from another node?{" "}
           <button type="button" onClick={tryElsewhere}>
@@ -606,7 +680,7 @@ export function TopUp() {
   );
 
   /** The card: what will happen, or what the node gave back and what can be done with it. */
-  const face = ((): { title: React.ReactNode; text: string; code?: string; actions?: React.ReactNode } => {
+  const face = ((): { title: React.ReactNode; text: React.ReactNode; code?: string; actions?: React.ReactNode } => {
     if (!card) {
       return tab === "add"
         ? {
@@ -620,11 +694,43 @@ export function TopUp() {
     }
     switch (card.kind) {
       case "invoice": {
+        const late = heard?.id === card.id && over !== card.id ? ` Last check: ${heard.text.replace(/([^.!?])$/, "$1.")} This page keeps asking.` : "";
+        // where a payment has not shown up, a person can be asked; the invoice stays private, it can give the key
+        const help = (late || card.state === "expired" || card.state === "stuck") && (
+          <>
+            {" "}Still nothing? Ask on{" "}
+            <a href="https://github.com/Routstr/routstr-core/issues" target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+            , and never post the invoice: it can give your key.
+          </>
+        );
         if (card.state === "expired") {
+          const until = new Date((card.until + GRACE) * 1000).toLocaleString([], {
+            weekday: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
           return {
             title: "This invoice expired.",
-            text: "Nothing was paid. Get a new one.",
-            actions: closer("Start over"),
+            text: (
+              <>
+                {over !== card.id
+                  ? `If you paid it anyway, ${hostOf(card.node)} still adds it until ${until}${card.create ? ", and your key shows here" : ""}. This page keeps checking.`
+                  : `If you paid it anyway, press I paid it and ${hostOf(card.node)} looks for the payment.`}
+                {late}
+                {help}
+              </>
+            ),
+            code: card.bolt11,
+            actions: (
+              <>
+                <button type="button" disabled={!!busy} onClick={() => recover(card)}>
+                  {busy === "paid" ? "Looking…" : "I paid it"}
+                </button>
+                {closer(card.create ? "I did not pay" : "Start over")}
+              </>
+            ),
           };
         }
         const until = new Date(card.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -636,14 +742,19 @@ export function TopUp() {
               {card.create && " for a new key"}
             </>
           ),
-          text:
-            card.state === "stuck"
-              ? `Paid, but the node could not add it. Its operator has to finish it: keep this invoice and ask them. This page keeps checking${card.create ? ", and shows your key once it is done" : ""}.`
-              : card.state === "landing"
-                ? "Paid. The node is adding the sats now."
-                : card.create
-                  ? `${from} Your key shows here once it is paid. This browser keeps the invoice until then. Good until ${until}.`
-                  : `${from} You can close this page. The node adds the sats when it is paid. Good until ${until}.`,
+          text: (
+            <>
+              {card.state === "stuck"
+                ? `Paid, but the node could not add it. Its operator has to finish it: keep this invoice and ask them. This page keeps checking${card.create ? ", and shows your key once it is done" : ""}.`
+                : card.state === "landing"
+                  ? "Paid. The node is adding the sats now."
+                  : card.create
+                    ? `${from} Your key shows here once it is paid. This browser keeps the invoice until then. Good until ${until}.`
+                    : `${from} You can close this page. The node adds the sats when it is paid. Good until ${until}.`}
+              {late}
+              {help}
+            </>
+          ),
           code: card.bolt11,
           actions: (
             <>
@@ -753,7 +864,7 @@ export function TopUp() {
             spellCheck={false}
             placeholder={node ? "sk-…, or none for a new key" : "sk-…"}
             value={key}
-            onChange={(event) => setKey(event.target.value.trim())}
+            onChange={(event) => typeKey(event.target.value.trim())}
           />
           {key && (
             <button type="button" onClick={() => setKey("")}>
@@ -762,7 +873,15 @@ export function TopUp() {
           )}
         </label>
       </div>
-      <p className="tu-note">Your key goes only to the node you pick, and is kept in this browser.</p>
+      {offer && (offer.node === node || offer.node === NO_NODE) ? (
+        <p className="tu-note" role="status">
+          This link brought another key{offer.node ? ` for ${hostOf(offer.node)}` : ""}. The key kept here stays. To use
+          the link&apos;s key, copy it and paste it above.{" "}
+          {copyButton("link's key", offer.key)}
+        </p>
+      ) : (
+        <p className="tu-note">Your key goes only to the node you pick, and is kept in this browser.</p>
+      )}
 
       <div className="tu-bal" aria-live="polite" aria-atomic="true" aria-busy={counting}>
         {status === "ok" ? (

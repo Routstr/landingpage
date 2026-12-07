@@ -228,12 +228,14 @@
   margin-left: 18px;
 }
 .tu-bal p button,
+.tu-note button,
 .tu-alt button {
   color: var(--ink);
   box-shadow: 0 1px 0 var(--hair);
   transition: box-shadow 200ms;
 }
 .tu-bal p button:hover,
+.tu-note button:hover,
 .tu-alt button:hover {
   box-shadow: 0 1px 0 var(--ink);
 }
