@@ -5,8 +5,8 @@ import { cleanNode, hostOf } from "./node";
 
 export type Listed = { url: string; name: string; version: string | null; models: number };
 
-/* The node field: every node of the live list in the order of the alphabet, none put
-   first, and any other address typed in. */
+/* The node field: every node of the live list in the order of the alphabet, and an address
+   typed in first. */
 export function NodePicker({
   nodes,
   loading,
@@ -27,10 +27,15 @@ export function NodePicker({
   const picked = nodes.find((node) => node.url === value);
   const needle = query.trim().toLowerCase();
   const typed = cleanNode(query);
-  const options: { url: string; name: string; models?: number }[] = nodes.filter(
-    (node) => !needle || node.name.toLowerCase().includes(needle) || node.url.includes(needle)
-  );
-  if (typed && !nodes.some((node) => node.url === typed)) options.push({ url: typed, name: "" });
+  /* An address typed in is what Enter takes: first, ahead of listed nodes that only contain it,
+     so a key waiting for a node never goes to another one. */
+  const exact = nodes.find((node) => node.url === typed);
+  const options: { url: string; name: string; models?: number }[] = [
+    ...(typed ? [exact ?? { url: typed, name: "" }] : []),
+    ...nodes.filter(
+      (node) => node !== exact && (!needle || node.name.toLowerCase().includes(needle) || node.url.includes(needle))
+    ),
+  ];
   const current = Math.min(active, options.length - 1);
 
   useEffect(() => {
