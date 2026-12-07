@@ -6,6 +6,7 @@ import { SiteShell } from "@/components/layout/site-shell";
 import { getModelNameWithoutProvider, type Model } from "@/app/data/models";
 import { useNodeLists } from "@/lib/use-node-lists";
 import { wholeSentences } from "@/lib/describe";
+import { modelHref } from "@/lib/utils";
 import { usePricingView } from "@/app/contexts/PricingContext";
 import { ArrowDown, ArrowRight, ArrowUp, Search } from "lucide-react";
 import { formatCompactContextLength, formatCompactCount, formatCompactPriceValue } from "@/lib/number-format";
@@ -749,7 +750,7 @@ export default function ModelsPage() {
                 {filteredModels.slice(0, shown).map((entry) => (
                   <Link
                     key={entry.key}
-                    href={`/models/${entry.model.id}`}
+                    href={modelHref(entry.model.id)}
                     className="pg-row"
                     data-on={entry === open || undefined}
                     onClick={(event) => {
@@ -878,7 +879,7 @@ export default function ModelsPage() {
                 <i>$ </i>
                 {`curl ${base}/v1/chat/completions \\\n    -H "x-cashu: cashuBo2F..." \\\n    -d '{"model": "${door?.model.id ?? open.id}", "messages": [{"role": "user", "content": "hello"}]}'`}
               </pre>
-              <Link href={`/models/${open.model.id}`} className="pg-more">
+              <Link href={modelHref(open.model.id)} className="pg-more">
                 Open the full page <ArrowRight strokeWidth={1.5} aria-hidden="true" />
               </Link>
             </aside>
