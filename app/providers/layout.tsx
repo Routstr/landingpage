@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
+import { StructuredData } from "@/components/StructuredData";
+import { ORIGIN } from "@/lib/site-facts";
 
 export const metadata: Metadata = {
+  alternates: pageAlternates("/providers"),
   title: "Providers",
   description:
     "Browse providers available through Routstr's decentralized marketplace. Connect with top AI inference nodes.",
@@ -22,5 +26,10 @@ export default function ProvidersLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return (
+    <>
+      <StructuredData url={`${ORIGIN}/providers`} services={["sell"]} />
+      {children}
+    </>
+  );
 }

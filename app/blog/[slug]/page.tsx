@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/metadata";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,10 +17,17 @@ async function getPost(params: Props["params"]) {
   return posts.find((post) => post.slug === slug) ?? notFound();
 }
 
-export async function generateMetadata({ params }: Props) {
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { title, description, slug } = await getPost(params);
   const url = `/blog/${slug}`;
-  return pageMetadata(url, title, description, "article");
+  return {
+    ...pageMetadata(url, title, description, "article"),
+    alternates: {
+      canonical: url,
+      // A post is already written as markdown, so its twin is the source file.
+      types: { "text/markdown": [{ url: `/blog/${slug}.md`, title: "Markdown" }] },
+    },
+  };
 }
 
 export default async function BlogPostPage({ params }: Props) {

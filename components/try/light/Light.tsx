@@ -669,13 +669,17 @@ export function Light() {
                 it in sats.
               </p>
               <div className="lt-cta">
-                <Link prefetch={false} href="/routstrd" className="lt-btn">
-                  Use routstrd <Arrow />
+                <Link prefetch={false} href="/book" className="lt-btn">
+                  Start now <Arrow />
                 </Link>
-                <a href={GUIDE} className="lt-link">
-                  Run a node
-                </a>
+                <Link prefetch={false} href="/routstrd" className="lt-link">
+                  Use routstrd
+                </Link>
               </div>
+              <p className="lt-book-note">
+                No account. Pay in sats and the key comes in seconds,{" "}
+                <Link href="/book">any hour of the day</Link>.
+              </p>
               <ul className="lt-facts">
                 <li>OpenAI-compatible</li>
                 <li>Lightning and Cashu</li>
@@ -830,8 +834,11 @@ export function Light() {
                 <Ln>routstr</Ln>
               </h2>
               <div className="lt-cta">
-                <Link prefetch={false} href="/routstrd" className="lt-btn">
-                  Get the CLI <Arrow />
+                <Link prefetch={false} href="/book" className="lt-btn">
+                  Start now <Arrow />
+                </Link>
+                <Link prefetch={false} href="/routstrd" className="lt-link">
+                  Get the CLI
                 </Link>
                 <a href={GUIDE} className="lt-link">
                   Run a node

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
 import { SiteShell } from "@/components/layout/site-shell";
 import { TopUp } from "@/components/topup/TopUp";
 import "@/components/layout/pages.css";
@@ -11,6 +12,7 @@ export const metadata: Metadata = {
   // the root layout adds " | Routstr"
   title: "Top-up",
   description,
+  alternates: pageAlternates("/topup"),
   openGraph: {
     title: "Top-up - Routstr",
     description,

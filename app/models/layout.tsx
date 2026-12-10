@@ -1,19 +1,23 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
+import { StructuredData } from "@/components/StructuredData";
+import { ORIGIN } from "@/lib/site-facts";
 
 export const metadata: Metadata = {
+  alternates: pageAlternates("/models"),
   title: "Models",
   description:
-    "Compare prices and features of top AI models including Llama 3, Mixtral, and more. Pay with Bitcoin Lightning.",
+    "Every model on sale across the Routstr network: context windows, prices in sats per token, and the nodes that serve them.",
   openGraph: {
     title: "Browse AI Models | Routstr",
     description:
-      "Compare prices and features of top AI models including Llama 3, Mixtral, and more. Pay with Bitcoin Lightning.",
+      "Every model on sale across the Routstr network: context windows, prices in sats per token, and the nodes that serve them.",
     url: "https://routstr.com/models",
   },
   twitter: {
     title: "Browse AI Models | Routstr",
     description:
-      "Compare prices and features of top AI models including Llama 3, Mixtral, and more.",
+      "Every model on sale across the Routstr network, with prices in sats per token.",
   },
 };
 
@@ -22,5 +26,10 @@ export default function ModelsLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return (
+    <>
+      <StructuredData url={`${ORIGIN}/models`} services={["api"]} />
+      {children}
+    </>
+  );
 }

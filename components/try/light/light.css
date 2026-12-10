@@ -384,6 +384,7 @@
 .lt-label,
 .lt-lede,
 .lt-cta,
+.lt-book-note,
 .lt-in > .lt-link,
 .lt-facts,
 .lt-code,
@@ -411,7 +412,7 @@
 .lt-tools {
   transition-delay: 500ms;
 }
-.lt [data-in] :is(.lt-label, .lt-lede, .lt-cta, .lt-link, .lt-facts, .lt-code, .lt-tools, .lt-rows, .lt-voice, .lt-repos) {
+.lt [data-in] :is(.lt-label, .lt-lede, .lt-cta, .lt-book-note, .lt-link, .lt-facts, .lt-code, .lt-tools, .lt-rows, .lt-voice, .lt-repos) {
   opacity: 1;
   transform: none;
 }
@@ -1022,4 +1023,26 @@
     transform: none;
     transition: none;
   }
+}
+
+/* The line under the first call to action: the way in that needs no account,
+   said in the same quiet ink as the facts under it. */
+.lt-book-note {
+  max-width: 30rem;
+  margin: clamp(14px, 2.4vh, 22px) 0 0;
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1.5;
+  transition-delay: calc(440ms + var(--wait, 0ms));
+}
+.lt-book-note a {
+  color: var(--dim);
+  text-decoration: underline;
+  text-decoration-color: var(--hair);
+  text-underline-offset: 3px;
+  transition: color 240ms, text-decoration-color 240ms;
+}
+.lt-book-note a:hover {
+  color: var(--ink);
+  text-decoration-color: var(--gold);
 }
