@@ -171,8 +171,8 @@ export function TopUp() {
   const [other, setOther] = useState("");
   const [pasting, setPasting] = useState(false);
   const [token, setToken] = useState("");
-  /** A Cashu token typed as the key, and the key a node makes of it. */
-  const [tokenKey, setTokenKey] = useState<{ key: string; token: string } | null>(null);
+  /** A Cashu token used as the key, and the key a node makes of it ("" where this browser cannot make it). */
+  const [tokenKey, setTokenKey] = useState<{ token: string; key: string } | null>(null);
   const [address, setAddress] = useState("");
   /** A link's key for a node that already has another key here: kept aside until the visitor picks it. */
   const [offer, setOffer] = useState<{ node: string; key: string } | null>(null);
@@ -237,24 +237,25 @@ export function TopUp() {
     change((now) =>
       now.keys[node] === undefined ? { ...now, drafts: put(now.drafts, node, value) } : { ...now, keys: put(now.keys, node, value) }
     );
-  /* A Cashu token used as a key, as the old page and the OpenClaw kit did: the node knows it by the
-     key it made of it, so that key is what is kept and asked about. Nothing is spent by typing it. */
-  const typeKey = async (value: string) => {
-    // a token wrapped by a chat or mail app is read whole, as a pasted token is
-    const token = value.replace(/\s+/g, "");
-    // hashing needs https (or localhost): without it the token stays as typed, and is "Not a key"
-    const made = token.startsWith("cashu") ? await keyOfToken(token).catch(() => null) : null;
-    if (!made) return setKey(value);
-    setTokenKey({ key: made, token });
-    setKey(made);
-  };
-  // the node has never seen the token as a key: its sats can still make a new key here
-  const tokenAsNew = (from: { token: string }) => {
-    setToken(from.token);
-    setPasting(true);
-    setTab("add");
-    setKey("");
-  };
+  /* A Cashu token used as a key, as the old page and the OpenClaw kit did, typed, kept by the old page or
+     brought by a link: the node knows it by the key it made of it, so that key is the one asked about. The
+     token is kept as it came until the node says it knows that key: it may be the only way to its sats. */
+  // a token wrapped by a chat or mail app is read whole, as a pasted token is
+  const spelled = key.replace(/\s+/g, "");
+  const fromToken = spelled.startsWith("cashu");
+  const nodeKey = !fromToken ? key : tokenKey?.token === spelled ? tokenKey.key : "";
+  useEffect(() => {
+    if (!fromToken) return;
+    let live = true;
+    // hashing needs https (or localhost): without it the token is "Not a key"
+    keyOfToken(spelled).then(
+      (made) => live && setTokenKey({ token: spelled, key: made }),
+      () => live && setTokenKey({ token: spelled, key: "" })
+    );
+    return () => {
+      live = false;
+    };
+  }, [fromToken, spelled]);
   const pickNode = (url: string) => {
     pickedNow.current = url;
     setNode(url);
@@ -351,14 +352,14 @@ export function TopUp() {
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   // the balance, asked of the picked node only, once the key looks like one
-  const at = `${node} ${key}`;
-  const keyShape = /^sk-\S+$/.test(key);
+  const at = `${node} ${nodeKey}`;
+  const keyShape = /^sk-\S+$/.test(nodeKey);
   useEffect(() => {
     if (!node || !keyShape) return;
     let live = true;
     const timer = window.setTimeout(async () => {
       try {
-        const info = await ask<Info>(node, "/v1/balance/info", { key });
+        const info = await ask<Info>(node, "/v1/balance/info", { key: nodeKey });
         if (!live) return;
         setLook({
           at,
@@ -368,7 +369,7 @@ export function TopUp() {
         });
         // the node knows the key: from now on it is that node's key
         change((now) => ({
-          keys: now.keys[node] ? now.keys : { ...now.keys, [node]: key },
+          keys: now.keys[node] && now.keys[node] !== key ? now.keys : { ...now.keys, [node]: nodeKey },
           drafts: now.drafts[node] === key ? put(now.drafts, node, "") : now.drafts,
         }));
       } catch (error) {
@@ -385,7 +386,7 @@ export function TopUp() {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [node, key, keyShape, at, tick, change]);
+  }, [node, key, nodeKey, keyShape, at, tick, change]);
   const refresh = () => setTick((n) => n + 1);
 
   const status = !ready
@@ -395,7 +396,9 @@ export function TopUp() {
       : !key
         ? "nokey"
         : !keyShape
-          ? "bad"
+          ? fromToken && tokenKey?.token !== spelled
+            ? "checking"
+            : "bad"
           : look?.at === at
             ? look.state
             : "checking";
@@ -454,9 +457,9 @@ export function TopUp() {
       }
       const now = Date.now() / 1000;
       // long past its time and still no word: keep asking (a late payment must not be lost), but seldom;
-      // one the operator has to finish is asked about seldom too
-      const seldom = watched.state === "stuck" || watched.state === "expired" || now > watched.until + 60;
-      if (live) timer = window.setTimeout(check, seldom ? 30_000 : 3000);
+      // one the operator has to finish is asked about seldom too, and an expired one at core's own pace
+      const seldom = watched.state === "stuck" || now > watched.until + 60;
+      if (live) timer = window.setTimeout(check, watched.state === "expired" ? 600_000 : seldom ? 30_000 : 3000);
     };
     timer = window.setTimeout(check, watched.state === "expired" ? 0 : 1500);
     return () => {
@@ -473,7 +476,7 @@ export function TopUp() {
         wait: 60_000,
       });
       const state = settle(invoice, found);
-      if (state === "expired" || state === "waiting") setSay(`${hostOf(invoice.node)} has no payment for this invoice yet.`);
+      if (state === "expired") setSay(`${hostOf(invoice.node)} has no payment for this invoice yet.`);
     });
 
   const listedNode = listed.find((item) => item.url === node);
@@ -512,8 +515,8 @@ export function TopUp() {
   const getInvoice = () =>
     run("invoice", async () => {
       const made = await ask<Invoice>(node, "/v1/balance/lightning/invoice", {
-        key: key || undefined,
-        body: { amount_sats: amount, purpose: key ? "topup" : "create" },
+        key: nodeKey || undefined,
+        body: { amount_sats: amount, purpose: nodeKey ? "topup" : "create" },
       });
       setCard({
         kind: "invoice",
@@ -522,7 +525,7 @@ export function TopUp() {
         bolt11: made.bolt11,
         sats: made.amount_sats,
         until: made.expires_at,
-        create: !key,
+        create: !nodeKey,
         state: "waiting",
       });
     });
@@ -530,9 +533,9 @@ export function TopUp() {
   const addToken = () =>
     run("token", async () => {
       const cashu = token.replace(/\s+/g, "");
-      if (key) {
+      if (nodeKey) {
         const added = await ask<Topup>(node, "/v1/balance/topup", {
-          key,
+          key: nodeKey,
           body: { cashu_token: cashu },
           wait: 60_000,
         });
@@ -566,6 +569,21 @@ export function TopUp() {
       setPasting(false);
     });
 
+  // the node has never had the token as a key: its sats can still make a new key here, and the token
+  // stays kept until the node has made it
+  const tokenAsNew = (cashu: string) =>
+    run("token", async () => {
+      const made = await ask<Created>(node, "/v1/balance/create", {
+        body: { initial_balance_token: cashu },
+        wait: 60_000,
+      });
+      change((now) => ({
+        keys: now.keys[node] === key ? put(now.keys, node, "") : now.keys,
+        drafts: now.drafts[node] === key ? put(now.drafts, node, "") : now.drafts,
+      }));
+      gotKey(node, made.api_key);
+    });
+
   // everything left on the key, to a Lightning address or as a Cashu token; asking again is safe, the node answers with the same payout
   /* Everything left on the key, to a Lightning address or as a Cashu token. The node may pay out
      and its answer still not arrive (a reload, a lost connection): what was asked is stored before
@@ -580,7 +598,7 @@ export function TopUp() {
       let paid: Refund;
       try {
         paid = await ask<Refund>(from, "/v1/balance/refund", {
-          key: keys[from] ?? key,
+          key: keys[from] ?? nodeKey,
           body: to ? { lightning_address: to } : {},
           wait: 90_000,
         });
@@ -624,6 +642,15 @@ export function TopUp() {
   };
 
   const host = hostOf(node);
+  // a key the node does not know may be another node's, as a token used as a key is
+  const elsewhere = own === undefined && !drafts[NO_NODE] && (
+    <>
+      {" "}
+      <button type="button" disabled={!!busy} onClick={tryElsewhere}>
+        Try another node
+      </button>
+    </>
+  );
   const head: Record<typeof status, [string, React.ReactNode]> = {
     wait: ["", ""],
     node: [
@@ -637,22 +664,19 @@ export function TopUp() {
     checking: ["Checking…", `Asking ${host}.`],
     unknown: [
       "Key not found.",
-      tokenKey?.key === key ? (
+      fromToken ? (
         <>
           {host} has not had this Cashu token as a key.{" "}
-          <button type="button" onClick={() => tokenAsNew(tokenKey)}>
+          <button type="button" disabled={!!busy || !!hold} onClick={() => tokenAsNew(spelled)}>
             Add its sats as a new key
           </button>
-        </>
-      ) : own === undefined && !drafts[NO_NODE] ? (
-        <>
-          {host} does not know this key. Is it from another node?{" "}
-          <button type="button" onClick={tryElsewhere}>
-            Try another node
-          </button>
+          {elsewhere}
         </>
       ) : (
-        `${host} does not know this key. Is it from another node?`
+        <>
+          {host} does not know this key. Is it from another node?
+          {elsewhere}
+        </>
       ),
     ],
     old: ["Too old.", `${host} runs an older Routstr that this page cannot use.`],
@@ -864,7 +888,11 @@ export function TopUp() {
             spellCheck={false}
             placeholder={node ? "sk-…, or none for a new key" : "sk-…"}
             value={key}
-            onChange={(event) => typeKey(event.target.value.trim())}
+            onChange={(event) => {
+              const typed = event.target.value.trim();
+              if (typed === offer?.key) setOffer(null);
+              setKey(typed);
+            }}
           />
           {key && (
             <button type="button" onClick={() => setKey("")}>
@@ -875,9 +903,8 @@ export function TopUp() {
       </div>
       {offer && (offer.node === node || offer.node === NO_NODE) ? (
         <p className="tu-note" role="status">
-          This link brought another key{offer.node ? ` for ${hostOf(offer.node)}` : ""}. The key kept here stays. To use
-          the link&apos;s key, copy it and paste it above.{" "}
-          {copyButton("link's key", offer.key)}
+          This link brought another key{offer.node ? ` for ${hostOf(offer.node)}` : ""}. The page keeps one key per node, so
+          copy both before you paste one. {key && copyButton("kept key", key)} {copyButton("link's key", offer.key)}
         </p>
       ) : (
         <p className="tu-note">Your key goes only to the node you pick, and is kept in this browser.</p>
@@ -893,7 +920,7 @@ export function TopUp() {
             <p>
               left on this key <b>/ {fmt(known?.spent ?? 0)} spent</b>
               <span className="tu-use">
-                {copyButton("key", key)}
+                {copyButton("key", nodeKey)}
                 {copyButton("base URL", `${node}/v1`)}
               </span>
             </p>
