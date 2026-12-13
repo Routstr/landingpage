@@ -5,6 +5,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  --font-geist-sans: var(--geist-latin), var(--geist-extended);
   --radius: 0rem;
   /* day: warm white paper, black ink, a deep gold */
   --background: #f5f5f2;
@@ -185,6 +186,8 @@ body {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
