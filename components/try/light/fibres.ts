@@ -9,7 +9,7 @@
    -> one composite pass that adds the glow, a little lens fringe, tone-maps, and lays grain. */
 
 import { ROUTSTR_MARK_PATH, ROUTSTR_MARK_VIEWBOX_MIN, ROUTSTR_MARK_VIEWBOX_SIZE } from "@/lib/brand";
-import { CAMERA, FOV, Glow, clamp, ease, multiply, perspective, program, rotate, scale, software, translate, type Mat, type Program, release } from "./kit";
+import { CAMERA, FOV, Glow, clamp, ease, multiply, perspective, program, rotate, scale, software, translate, type Mat, type Program } from "./kit";
 
 export type Pose = {
   form: number;
@@ -43,6 +43,7 @@ uniform mat4 u_mvp;
 uniform vec2 u_res;
 uniform vec2 u_touch;
 uniform vec3 u_ring[4];
+uniform highp int u_active;
 out float v_side;
 out float v_s;
 out vec4 v_seed;
@@ -60,7 +61,7 @@ const float TAU = 6.2831853;
 vec3 form(float k, float s, vec4 sd, float id, float t) {
   if (k < 0.5) {
     // spindle: everything leaves one point, spreads, and meets again
-    float e = pow(sin(PI * clamp(s, 0.0, 1.0)), 1.2);
+    float e = pow(max(0.0, sin(PI * clamp(s, 0.0, 1.0))), 1.2);
     float r = (0.05 + 0.95 * sqrt(sd.x)) * 0.96 * e;
     float a = sd.y * TAU + (s - 0.5) * (2.3 + 1.7 * sd.z) + t * 0.09;
     vec3 p = vec3((s - 0.5) * 3.7, r * cos(a), r * sin(a));
@@ -142,10 +143,8 @@ float chosen(float id) {
 }
 
 vec3 at(float s, float m) {
-  vec3 p;
-  if (m <= 0.0) p = form(u_from, s, a_seed, a_id, u_time);
-  else if (m >= 1.0) p = form(u_to, s, a_seed, a_id, u_time);
-  else p = mix(form(u_from, s, a_seed, a_id, u_time), form(u_to, s, a_seed, a_id, u_time), m);
+  vec3 p = form(m >= 1.0 ? u_to : u_from, s, a_seed, a_id, u_time);
+  if (m > 0.0 && m < 1.0) p = mix(p, form(u_to, s, a_seed, a_id, u_time), m);
   // a fast scroll winds the whole thing up along its length
   float w = u_rush * 0.9 * (s - 0.5);
   float c = cos(w);
@@ -153,20 +152,43 @@ vec3 at(float s, float m) {
   return vec3(p.x, p.y * c - p.z * n, p.y * n + p.z * c);
 }
 
-/* How far this point of the fibre is from a click, on screen (squared). */
-float miss(float s, float m, vec2 spot) {
-  vec4 p = u_mvp * vec4(at(s, m), 1.0);
-  vec2 d = p.xy / p.w - spot;
-  d.x *= u_res.x / u_res.y;
-  return dot(d, d);
-}
-
 void main() {
   // fibres set off one after another, so a change of shape reads as a flow
   float m = clamp(u_mix * 1.4 - a_seed.w * 0.4, 0.0, 1.0);
   m = m * m * (3.0 - 2.0 * m);
-  vec4 here = u_mvp * vec4(at(a_s, m), 1.0);
-  vec4 next = u_mvp * vec4(at(a_s + 1.0 / ${SEGMENTS}.0, m), 1.0);
+  // Keep a single projection loop so the driver doesn't inline all eight forms
+  // for every probe. A normal frame only needs this point and its neighbour.
+  vec4 here, next;
+  vec4 least = vec4(1e9);
+  float around = 0.0;
+  v_hit = vec4(0.0);
+  for (int i = -2; i < u_active * 15; i++) {
+    int k = max(i, 0) / 15;
+    int probe = i - k * 15;
+    float s;
+    if (i < 0) {
+      s = a_s + float(i + 2) / ${SEGMENTS}.0;
+    } else {
+      // For a tap, find the nearest point along this strand, then refine it.
+      if (u_ring[k].z >= 1.6) continue;
+      if (probe == 10) around = v_hit[k];
+      s = probe < 10 ? (float(probe) + 0.5) / 10.0 : clamp(around + float(probe - 12) / 40.0, 0.0, 1.0);
+    }
+    vec4 point = u_mvp * vec4(at(s, m), 1.0);
+    if (i == -2) here = point;
+    else if (i == -1) next = point;
+    else {
+      vec2 d = point.xy / point.w - u_ring[k].xy;
+      d.x *= u_res.x / u_res.y;
+      float dist = dot(d, d);
+      if (dist < least[k]) {
+        least[k] = dist;
+        v_hit[k] = s;
+      }
+    }
+  }
+  v_near = exp(-least / 0.008);
+  v_closed = mix(closed(u_from), closed(u_to), m);
   vec2 dir = (next.xy / next.w - here.xy / here.w) * u_res;
   float len = length(dir);
   dir = len > 1e-5 ? dir / len : vec2(1.0, 0.0);
@@ -194,37 +216,6 @@ void main() {
   // where this point of the fibre sits in the mark's square
   vec3 plane = form(6.0, a_s, a_seed, a_id, 0.0);
   v_mark = plane.xy / 2.3 + 0.5;
-
-  // each click still running: find where along itself this fibre passes nearest to it
-  // (a coarse walk, then a finer one)
-  v_hit = vec4(0.0);
-  v_near = vec4(0.0);
-  v_closed = mix(closed(u_from), closed(u_to), m);
-  for (int k = 0; k < 4; k++) {
-    if (u_ring[k].z > 1.7) continue;
-    vec2 spot = u_ring[k].xy;
-    float best = 0.0;
-    float least = 1e9;
-    for (int i = 0; i < 10; i++) {
-      float s = (float(i) + 0.5) / 10.0;
-      float d = miss(s, m, spot);
-      if (d < least) {
-        least = d;
-        best = s;
-      }
-    }
-    float around = best;
-    for (int i = -2; i <= 2; i++) {
-      float s = clamp(around + float(i) / 40.0, 0.0, 1.0);
-      float d = miss(s, m, spot);
-      if (d < least) {
-        least = d;
-        best = s;
-      }
-    }
-    v_hit[k] = best;
-    v_near[k] = exp(-least / 0.008);
-  }
 }`;
 
 const FIBRE_FRAG = `#version 300 es
@@ -243,6 +234,7 @@ in float v_closed;
 uniform float u_flow, u_gain, u_pulse, u_chosen, u_mark, u_calm;
 uniform vec4 u_sparks;
 uniform vec3 u_ring[4];
+uniform highp int u_active;
 uniform sampler2D u_logo;
 out vec4 o;
 void main() {
@@ -262,7 +254,7 @@ void main() {
   // a click: the fibres under it light up there, and the gold runs away along each of them,
   // both ways. Up to four clicks run at once, each to its own end.
   float burst = 0.0;
-  for (int k = 0; k < 4; k++) {
+  for (int k = 0; k < u_active; k++) {
     float age = u_ring[k].z;
     float since = age - v_seed.w * 0.12;
     float apart = abs(v_s - v_hit[k]);
@@ -290,9 +282,9 @@ const BASE_COUNT = 560;
 export const reach = (aspect: number) => Math.tan(FOV / 2) * CAMERA * aspect;
 
 /** The mark as a soft-edged mask, white on black. */
-function markMask(): HTMLCanvasElement {
+function markMask() {
   const size = 512;
-  const canvas = document.createElement("canvas");
+  const canvas = typeof document === "undefined" ? new OffscreenCanvas(size, size) : document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d")!;
   const k = size / ROUTSTR_MARK_VIEWBOX_SIZE;
@@ -311,7 +303,9 @@ export class Fibres {
   private glow: Glow | null = null;
   private fibreVao: WebGLVertexArrayObject | null = null;
   private logo: WebGLTexture | null = null;
-  private indexCount = 0;
+  private running = false;
+  private dpr = 1;
+  paused = false;
   private count = BASE_COUNT;
   private frame = 0;
   private time = 0;
@@ -341,18 +335,19 @@ export class Fibres {
   /** How the last frame put the shape on the screen. */
   private cast: Mat | null = null;
   /** Where the page is: 0 for the first pose, 1 for the second, and between. */
-  target = 0;
+  private target = 0;
   /** Carries the whole light up the screen: 1 is one full screen. */
-  lift = 0;
+  private lift = 0;
   readonly dead: boolean;
 
   constructor(
-    private canvas: HTMLCanvasElement,
-    private poses: (width: number, height: number) => { opening: Pose; list: Pose[] },
-    private onStage?: (stage: number) => void,
-    fibres?: number
+    canvas: HTMLCanvasElement | OffscreenCanvas,
+    private poses: { opening: Pose; list: Pose[] },
+    width: number,
+    band: boolean,
+    private onDraw?: (ends: [number, number][]) => void
   ) {
-    this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
+    this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false }) as WebGL2RenderingContext | null;
     this.dead = !this.gl;
     if (!this.gl) return;
     const gl = this.gl;
@@ -361,12 +356,13 @@ export class Fibres {
     if (this.frugal) this.quality = 0.5;
     this.fibre = program(gl, FIBRE_VERT, FIBRE_FRAG, [
       "u_time", "u_flow", "u_from", "u_to", "u_mix", "u_width", "u_chosen", "u_sparks", "u_rush", "u_blur", "u_pluck",
-      "u_mvp", "u_res", "u_touch", "u_gain", "u_pulse", "u_mark", "u_ring", "u_calm", "u_logo",
+      "u_mvp", "u_res", "u_touch", "u_gain", "u_pulse", "u_mark", "u_ring", "u_active", "u_calm", "u_logo",
     ]);
+    if (!gl.getProgramParameter(this.fibre.p, gl.LINK_STATUS)) throw new Error("Fibre shader failed to link");
     this.glow = new Glow(gl);
     // more fibres where the machine can clearly afford them
-    const strong = (navigator.hardwareConcurrency ?? 4) >= 8 && window.innerWidth >= 1100;
-    this.count = fibres ?? (window.innerWidth < 760 ? 260 : strong ? 760 : BASE_COUNT);
+    const strong = (navigator.hardwareConcurrency ?? 4) >= 8 && width >= 1100;
+    this.count = band ? (width < 760 ? 180 : 380) : width < 760 ? 260 : strong ? 760 : BASE_COUNT;
     this.build(this.count);
     this.logo = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.logo);
@@ -377,52 +373,49 @@ export class Fibres {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.resize();
   }
 
-  /** One ribbon per fibre: two vertices at each step along it. */
+  /** Draw the same ribbon for every fibre. Only the four seeds and lane vary. */
   private build(count: number) {
     const gl = this.gl!;
-    const rows = SEGMENTS + 1;
-    const data = new Float32Array(count * rows * 2 * 7);
-    const index = new Uint32Array(count * SEGMENTS * 6);
-    let d = 0;
-    let n = 0;
-    for (let f = 0; f < count; f++) {
-      const seed = [Math.random(), Math.random(), Math.random(), Math.random()];
-      for (let r = 0; r < rows; r++) {
-        for (const side of [-1, 1]) {
-          data.set([r / SEGMENTS, side, ...seed, f / (count - 1)], d);
-          d += 7;
-        }
-        if (r < SEGMENTS) {
-          const a = (f * rows + r) * 2;
-          index.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], n);
-          n += 6;
-        }
-      }
-    }
-    this.indexCount = index.length;
     this.fibreVao = gl.createVertexArray();
     gl.bindVertexArray(this.fibreVao);
+    const strip = new Float32Array((SEGMENTS + 1) * 4);
+    for (let r = 0; r <= SEGMENTS; r++) strip.set([r / SEGMENTS, -1, r / SEGMENTS, 1], r * 4);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    const stride = 28;
-    [[0, 1, 0], [1, 1, 4], [2, 4, 8], [3, 1, 24]].forEach(([at, size, offset]) => {
-      gl.enableVertexAttribArray(at);
-      gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride, offset);
-    });
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, strip, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 8, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 8, 4);
+
+    const fibres = new Float32Array(count * 5);
+    for (let i = 0; i < count; i++) {
+      fibres.set([Math.random(), Math.random(), Math.random(), Math.random(), i / (count - 1)], i * 5);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, fibres, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 20, 16);
+    gl.vertexAttribDivisor(3, 1);
     gl.bindVertexArray(null);
   }
 
-  resize() {
-    if (!this.glow) return;
-    this.w = this.canvas.clientWidth;
-    this.h = this.canvas.clientHeight;
-    this.glow.resize(this.w, this.h, this.quality);
-    this.draw(0);
+  resize(width: number, height: number, dpr: number, poses: { opening: Pose; list: Pose[] }) {
+    if (!width || !height) return;
+    this.w = width;
+    this.h = height;
+    this.dpr = dpr;
+    this.poses = poses;
+    this.resizeGlow();
+    if (this.running) this.start();
+  }
+
+  private resizeGlow() {
+    this.glow?.resize(this.w, this.h, this.quality, this.dpr, this.w < 760 ? 540_000 : undefined);
   }
 
   /** The pointer, as a share of the screen from its middle (-0.5..0.5). */
@@ -434,7 +427,7 @@ export class Fibres {
 
   /** Where a point of the shape, in the shape's own units, stood on the screen in the last frame:
    *  pixels from the canvas's top left. Null with no light to draw, or before the first frame. */
-  spot(x: number, y: number, z: number): [number, number] | null {
+  private spot(x: number, y: number, z: number): [number, number] | null {
     const m = this.cast;
     if (!m) return null;
     const w = m[3] * x + m[7] * y + m[11] * z + m[15];
@@ -464,33 +457,46 @@ export class Fibres {
     this.pluckWant = 1;
   }
 
+  skipOpening() {
+    this.time = OPENING;
+  }
+
   start() {
     cancelAnimationFrame(this.frame);
-    if (this.dead || document.hidden) return;
-    const still = this.frugal || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (this.dead || !this.glow?.scene || this.gl?.isContextLost()) return;
+    const still = this.paused || this.frugal;
+    if (!this.running || still) this.draw(0, still);
+    this.running = true;
+    if (still) return;
+    const interval = 1000 / (this.w < 760 ? 30 : 60);
     let last = performance.now();
-    let fresh = true;
     const tick = (now: number) => {
       this.frame = requestAnimationFrame(tick);
-      if (this.frugal) {
-        // only when the page has moved, and not more than a few times a second
-        const moved = Math.abs(this.target - this.stage) > 0.002 || Math.abs(this.lift - this.lifted) > 0.002;
-        if (!fresh && (!moved || now - last < 140)) return;
-      }
-      const dt = Math.min(this.frugal ? 0.3 : 0.05, (now - last) / 1000);
+      if (now - last < interval - 1) return;
+      const dt = Math.min(0.08, (now - last) / 1000);
       last = now;
-      fresh = false;
-      this.draw(dt, still);
+      this.draw(dt);
     };
     this.frame = requestAnimationFrame(tick);
   }
+
+  /** Static renderers only need a frame when the scene changes. */
+  follow(target: number, lift: number) {
+    this.target = target;
+    this.lift = lift;
+    if (!this.running || !(this.frugal || this.paused)) return;
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.draw(0, true));
+  }
+
   stop() {
+    this.running = false;
     cancelAnimationFrame(this.frame);
   }
-  /** For good, when its page is left: stop, and hand the context back. */
+
   dispose() {
     this.stop();
-    release(this.gl);
+    this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   private draw(dt: number, still = false) {
@@ -501,11 +507,11 @@ export class Fibres {
     // a machine that cannot keep up gets fewer pixels, not a slower page
     // (a page is busy while it loads, whatever the machine: the first seconds do not count)
     this.age += dt;
-    this.slow = dt > 0.03 && this.age > 4 ? this.slow + 1 : Math.max(0, this.slow - 1);
+    this.slow = dt > (this.w < 760 ? 0.055 : 0.03) && this.age > 4 ? this.slow + 1 : Math.max(0, this.slow - 1);
     if (!this.frugal && this.slow > 24 && this.quality > 0.5) {
       this.slow = 0;
       this.quality *= 0.78;
-      this.resize();
+      this.resizeGlow();
       return;
     }
 
@@ -527,10 +533,9 @@ export class Fibres {
     this.lean[1] += (this.pointer[1] - this.lean[1]) * 0.05;
     this.touch[0] += (this.touchTarget[0] - this.touch[0]) * 0.12;
     this.touch[1] += (this.touchTarget[1] - this.touch[1]) * 0.12;
-    this.onStage?.(this.stage);
 
     this.lifted += (this.lift - this.lifted) * (dt ? 1 - Math.exp(-dt * 22) : 1);
-    const { opening, list } = this.poses(this.w, this.h);
+    const { opening, list } = this.poses;
     let a: Pose;
     let b: Pose;
     let mix: number;
@@ -593,16 +598,26 @@ export class Fibres {
     gl.uniform2f(fibre.u.u_touch, this.touch[0], this.touch[1]);
     gl.uniform3fv(fibre.u.u_ring, this.rings);
     let running = 0;
-    for (let k = 2; k < 12; k += 3) if (this.rings[k] < 1.6) running++;
+    let active = 0;
+    for (let k = 0; k < 4; k++) {
+      if (this.rings[k * 3 + 2] < 1.6) {
+        running++;
+        active = k + 1;
+      }
+    }
+    gl.uniform1i(fibre.u.u_active, active);
     gl.uniform1f(fibre.u.u_calm, 1 / Math.sqrt(Math.max(1, running)));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.logo);
     gl.uniform1i(fibre.u.u_logo, 0);
     gl.bindVertexArray(this.fibreVao);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEGMENTS + 1) * 2, this.count);
     gl.disable(gl.BLEND);
 
     // 2. glow and haze, and everything together
     this.glow.finish(this.time, aspect);
+    if (this.onDraw && this.stage < 0.5) {
+      this.onDraw([this.spot(-1.85, 0, 0)!, this.spot(1.85, 0, 0)!]);
+    }
   }
 }

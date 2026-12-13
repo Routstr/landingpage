@@ -42,20 +42,25 @@ function Item({ link, className, current, onClick }: { link: NavLink; className?
       {body}
     </a>
   ) : (
-    <Link href={link.href} className={className} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <Link prefetch={false} href={link.href} className={className} aria-current={current ? "page" : undefined} onClick={onClick}>
       {body}
     </Link>
   );
 }
 
-export default function Header() {
+export default function Header({ children }: { children?: React.ReactNode }) {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const root = useRef<HTMLElement>(null);
-  const moreButton = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const panel = useRef<HTMLElement>(null);
   const close = () => setOpen(false);
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    trigger.current = event.currentTarget;
+    setOpen((value) => !value);
+  };
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -66,24 +71,39 @@ export default function Header() {
 
   useEffect(() => {
     if (!open) return;
-    // the list opens under its own word
-    if (moreButton.current) root.current?.style.setProperty("--more", `${moreButton.current.offsetLeft - 18}px`);
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    const onPointer = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    const anchor = trigger.current;
+    const menu = panel.current;
+    if (!anchor || !menu) return;
+    root.current?.style.setProperty("--more", `${anchor.offsetLeft - 18}px`);
+    const links = Array.from(menu.querySelectorAll<HTMLElement>("a, button")).filter((el) => el.offsetWidth);
+    links[0]?.focus({ preventScroll: true });
+    const dismiss = (event: Event) => {
+      if (!anchor.contains(event.target as Node) && !menu.contains(event.target as Node)) close();
     };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || (event.key === "Tab" && event.shiftKey && document.activeElement === links[0])) {
+        event.preventDefault();
+        close();
+        anchor.focus();
+      }
+    };
+    const layout = matchMedia("(min-width: 960px)");
+    layout.addEventListener("change", close);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
     return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer);
+      layout.removeEventListener("change", close);
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
     };
   }, [open]);
 
   return (
     <header ref={root} className="hd" data-scrolled={scrolled || undefined} data-open={open || undefined}>
       <div className="hd-bar">
-        <Link href="/" className="hd-brand" onClick={close}>
+        <Link prefetch={false} href="/" className="hd-brand" onClick={close}>
           <RoutstrMark />
           routstr
         </Link>
@@ -93,11 +113,11 @@ export default function Header() {
             <Item key={link.href} link={link} className="hd-link" current={pathname.startsWith(link.href)} />
           ))}
           <button
-            ref={moreButton}
             type="button"
             className="hd-link"
             aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
+            aria-controls={open ? "site-menu" : undefined}
+            onClick={toggle}
           >
             More <ChevronDown />
           </button>
@@ -114,36 +134,41 @@ export default function Header() {
         >
           {theme === "dark" ? <Sun /> : <Moon />}
         </button>
-        <Link href="/routstrd" className="hd-pill" onClick={close}>
+        <Link prefetch={false} href="/routstrd" className="hd-pill" onClick={close}>
           Get routstrd <ArrowRight strokeWidth={1.5} />
         </Link>
+        <noscript><a className="hd-icon" href="#site-links" aria-label="Site links"><Menu /></a></noscript>
         <button
           type="button"
           className="hd-icon hd-menu"
           aria-expanded={open}
           aria-label={open ? "Close the menu" : "Open the menu"}
-          onClick={() => setOpen((value) => !value)}
+          aria-controls={open ? "site-menu" : undefined}
+          onClick={toggle}
         >
           {open ? <X /> : <Menu />}
         </button>
       </div>
 
       {open && (
-        <div className="hd-panel">
+        <nav id="site-menu" ref={panel} className="hd-panel" aria-label="More links">
           <div className="hd-panel-phone">
+            <a href={CHAT_URL}>Start chatting</a>
+            <a href={GITHUB_URL}>GitHub</a>
             {primary.map((link) => (
-              <Item key={link.href} link={link} onClick={close} />
+              <Item key={link.href} link={link} onClick={close} current={pathname.startsWith(link.href)} />
             ))}
           </div>
+          {children}
           {more.map((link) => (
-            <Item key={link.href} link={link} onClick={close} />
+            <Item key={link.href} link={link} onClick={close} current={pathname.startsWith(link.href)} />
           ))}
           <div className="hd-panel-phone">
             <button type="button" onClick={toggleTheme}>
               {theme === "dark" ? "Light theme" : "Dark theme"}
             </button>
           </div>
-        </div>
+        </nav>
       )}
     </header>
   );

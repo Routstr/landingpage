@@ -103,11 +103,12 @@ export class Glow {
   }
 
   /** Size the canvas for a box of w by h CSS pixels, at this share of full sharpness. */
-  resize(w: number, h: number, quality: number) {
+  resize(w: number, h: number, quality: number, dpr = window.devicePixelRatio, budget = 3_700_000) {
     const gl = this.gl;
-    const canvas = gl.canvas as HTMLCanvasElement;
-    // sharp on a laptop, but never more pixels than a 1440p screen
-    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(3_700_000 / (w * h))) * quality;
+    const canvas = gl.canvas;
+    if (!w || !h) return;
+    const ratio = Math.min(dpr || 1, 2, Math.sqrt(budget / (w * h))) * quality;
+    if (this.scene?.w === Math.round(w * ratio) && this.scene.h === Math.round(h * ratio)) return;
     canvas.width = Math.max(2, Math.round(w * ratio));
     canvas.height = Math.max(2, Math.round(h * ratio));
     for (const target of this.targets) {
