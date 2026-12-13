@@ -326,6 +326,7 @@ const DRIFT = 32;
 function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const belt = useRef<HTMLUListElement>(null);
+  const offset = useRef(0);
   const [seen, setSeen] = useState(0);
 
   useEffect(() => {
@@ -337,7 +338,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     const items = Array.from(row.children) as HTMLElement[];
     // the posts are laid twice, end to end: one lap is the way from a post to its twin
     const lap = () => items[items.length / 2].offsetLeft - items[0].offsetLeft;
-    let at = 0;
+    let at = offset.current;
     let speed = 0;
     let over = false;
     let pull: { from: number; at: number; moved: boolean; last: number; when: number; pace: number } | null = null;
@@ -430,6 +431,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     win.addEventListener("focusout", onLeave);
     win.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      offset.current = at;
       cancelAnimationFrame(tick);
       swiped.removeEventListener("change", refresh);
       win.removeEventListener("pointerenter", onEnter);
