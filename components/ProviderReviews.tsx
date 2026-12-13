@@ -255,18 +255,27 @@ export function ProviderReviews({ providerNpub }: ProviderReviewsProps) {
             <DialogDescription className="text-muted-foreground text-xs">Use an extension or paste your nsec to sign review events.</DialogDescription>
           </DialogHeader>
           <div className="space-y-6 pt-4">
-            <Button className="w-full" onClick={async () => { if (await login()) setLoginOpen(false); }}>Connect Extension</Button>
+            <Button className="w-full" onClick={async () => {
+              if (await login()) setLoginOpen(false);
+              else setError("Could not connect to a Nostr extension.");
+            }}>Connect Extension</Button>
             <div className="space-y-3">
               <span className="text-[10px] text-muted-foreground uppercase font-bold">Or use Private Key</span>
               <Input
                 type="password"
+                autoComplete="off"
+                aria-label="Nostr private key"
                 value={nsecInput}
                 onChange={e => setNsecInput(e.target.value)}
                 className="h-10 border-border bg-card text-xs text-foreground placeholder:text-muted-foreground"
                 placeholder="nsec1..."
               />
-              <Button variant="outline" className="w-full" onClick={() => { if (loginWithNsec(nsecInput)) setLoginOpen(false); }}>Login with nsec</Button>
+              <Button variant="outline" className="w-full" onClick={() => {
+                if (loginWithNsec(nsecInput.trim())) setLoginOpen(false);
+                else setError("Check your private key and try again.");
+              }}>Login with nsec</Button>
             </div>
+            {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
           </div>
         </DialogContent>
       </Dialog>
