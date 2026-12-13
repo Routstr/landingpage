@@ -399,6 +399,7 @@
 /* the card: what the node gave back, or what will happen */
 .tu-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   gap: 24px;
   min-height: 218px;

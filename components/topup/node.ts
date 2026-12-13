@@ -2,12 +2,13 @@
    and only to that node. */
 
 export class NodeError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code?: string
-  ) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -55,10 +56,12 @@ export async function ask<T>(
       },
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
       signal: AbortSignal.timeout(wait),
     });
   } catch {
-    throw new NodeError(`No answer from ${hostOf(node)}. Try again in a moment.`, 0);
+    throw new NodeError(`Could not reach ${hostOf(node)} directly. Check the node address and connection.`, 0);
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
@@ -76,10 +79,11 @@ export async function ask<T>(
       error?.code
     );
   }
+  if (!data || typeof data !== "object" || Array.isArray(data)) invalid();
   return data as T;
 }
 
-export type Info = { balance: number; total_spent: number };
+export type Info = { balance: number; total_spent: number; reserved?: number };
 export type Invoice = {
   invoice_id: string;
   bolt11: string;
@@ -89,6 +93,7 @@ export type Invoice = {
 export type InvoiceStatus = {
   status: "pending" | "settlement_pending" | "paid" | "expired" | "reconciliation_required";
   api_key?: string | null;
+  amount_sats?: number;
 };
 export type Topup = {
   msats: number;
@@ -104,3 +109,86 @@ export type Refund = {
   sats?: string;
   msats?: string;
 };
+
+function invalid(): never {
+  throw new NodeError("The node returned an incomplete or inconsistent answer. Check with the node before trying again.", 0, "invalid_response");
+}
+
+const amount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+export async function balanceInfo(node: string, key: string) {
+  const info = await ask<Info>(node, "/v1/balance/info", { key });
+  if (!amount(info.balance) || !amount(info.total_spent) ||
+    (info.reserved !== undefined && !amount(info.reserved))) invalid();
+  return info;
+}
+
+/** Check the BOLT 11 amount independently of the node's JSON. Work in
+ * pico-bitcoin so even a sub-sat discrepancy fails the comparison. */
+function invoiceAmount(bolt11: string): number | null {
+  const lower = bolt11.toLowerCase();
+  if (lower !== bolt11 && bolt11.toUpperCase() !== bolt11) return null;
+  // The separator is the last 1. The payload can never contain another.
+  const match = /^ln(?:bc|tb|bcrt|tbs)([1-9]\d*)([munp]?)1[02-9a-z]+$/.exec(lower);
+  if (!match) return null;
+  const units: Record<string, number> = { "": 1e12, m: 1e9, u: 1e6, n: 1e3, p: 1 };
+  const pico = Number(match[1]) * units[match[2]];
+  const sats = pico / 10_000;
+  return Number.isSafeInteger(pico) && Number.isSafeInteger(sats) ? sats : null;
+}
+
+export function invoiceMatches(bolt11: string, sats: number): boolean {
+  return amount(sats) && typeof bolt11 === "string" && invoiceAmount(bolt11) === sats;
+}
+
+export async function createInvoice(node: string, key: string, sats: number) {
+  if (!amount(sats) || sats < 1 || sats > 1_000_000) throw new NodeError("Choose between 1 and 1,000,000 whole sats.", 0);
+  const made = await ask<Invoice>(node, "/v1/balance/lightning/invoice", {
+    key: key || undefined,
+    body: { amount_sats: sats, purpose: key ? "topup" : "create" },
+  });
+  if (
+    !made.invoice_id || typeof made.invoice_id !== "string" || !/^[\w-]+$/.test(made.invoice_id) ||
+    !invoiceMatches(made.bolt11, sats) ||
+    made.amount_sats !== sats || !amount(made.expires_at) || made.expires_at === 0
+  ) invalid();
+  return made;
+}
+
+// Core replays a previous refund at zero. With a funded key the same request can start a new payout.
+export async function checkWithdrawal(node: string, key: string, expectedMsats: number | "retry") {
+  const { balance, reserved } = await balanceInfo(node, key);
+  if (reserved) throw new NodeError("Wait for open requests to finish.", 0, "refund_ongoing_requests");
+  if (expectedMsats === "retry") {
+    if (balance > 0) throw new NodeError("This key has funds. Check your wallet before starting a new take-out.", 0);
+  } else if (!balance || balance !== expectedMsats) {
+    throw new NodeError("The balance changed. Check the new amount before taking it out.", 0);
+  }
+}
+
+/** Never let a delayed pending response turn a received payment back into a payable one. */
+export type InvoiceState = "waiting" | "landing" | "expired" | "stuck";
+export function invoiceState(
+  invoice: { state: InvoiceState; create: boolean; sats: number },
+  found: InvoiceStatus
+): InvoiceState | "paid" {
+  if (found.amount_sats != null && found.amount_sats !== invoice.sats) invalid();
+  switch (found.status) {
+    case "paid":
+      return !invoice.create || validKey(found.api_key) ? "paid" : "landing";
+    case "settlement_pending":
+      return "landing";
+    case "reconciliation_required":
+      return "stuck";
+    case "expired":
+      return invoice.state === "waiting" ? "expired" : invoice.state;
+    case "pending":
+      return invoice.state;
+    default:
+      return invalid();
+  }
+}
+
+export function validKey(value: unknown): value is string {
+  return typeof value === "string" && /^sk-\S+$/.test(value);
+}
