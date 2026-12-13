@@ -1,3 +1,5 @@
+import { pageMetadata } from "@/lib/metadata";
+import { modelHref } from "@/lib/utils";
 import ModelDetailPageClient from "./page-client";
 import { fetchModels, models } from "@/app/data/models";
 
@@ -12,6 +14,14 @@ export async function generateStaticParams(): Promise<Array<{ modelId: string[] 
   } catch {
     return [{ modelId: ["unavailable"] }];
   }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ modelId: string[] }> }) {
+  const { modelId } = await params;
+  const title = modelId.join("/");
+  const url = modelHref(title);
+  const description = `Compare providers and prices for ${title} on Routstr.`;
+  return pageMetadata(url, title, description);
 }
 
 export default function ModelDetailPage() {
