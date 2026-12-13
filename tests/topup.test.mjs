@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { balanceInfo, checkWithdrawal, createInvoice, invoiceMatches, invoiceState } from "../components/topup/node.ts";
+import { balanceInfo, checkWithdrawal, claimWithdrawal, createInvoice, invoiceMatches, invoiceState } from "../components/topup/node.ts";
 
 const node = "https://example.org/api";
 const key = "sk-original";
@@ -48,25 +48,36 @@ test("a mismatched QR is rejected even if the JSON amount matches", async (t) =>
   await assert.rejects(createInvoice(node, key, 250), { code: "invalid_response" });
 });
 
-test("recheck the exact balance and refuse a refund retry on a replenished or reserved key", async (t) => {
+test("recheck the exact balance and reservations before withdrawing", async (t) => {
   const info = (balance, reserved = 0) => ({ balance, total_spent: 0, reserved });
-  const requests = replies(t, info(1001), info(1001), info(1), info(0, 1), info(0), info(0), info(1001, 1));
+  const requests = replies(t, info(1001), info(1001), info(0), info(1001, 1));
   await checkWithdrawal(node, key, 1001);
   await assert.rejects(checkWithdrawal(node, key, 1000), /balance changed/);
-  await assert.rejects(checkWithdrawal(node, key, "retry"), /has funds/);
-  await assert.rejects(checkWithdrawal(node, key, "retry"), { code: "refund_ongoing_requests" });
-  await checkWithdrawal(node, key, "retry");
   await assert.rejects(checkWithdrawal(node, key, 0), /balance changed/);
   await assert.rejects(checkWithdrawal(node, key, 1001), { code: "refund_ongoing_requests" });
-  assert.equal(requests.length, 7);
+  assert.equal(requests.length, 4);
   assert.ok(requests.every(r => r.method === "GET" && r.headers.Authorization === "Bearer " + key));
+});
+
+test("recovery only looks up the original payout and never falls back to an unguarded withdrawal", async (t) => {
+  const id = crypto.randomUUID();
+  const requests = replies(t, {}, {}, new Response("Not Found", { status: 404 }));
+  await claimWithdrawal(node, key, id, { msats: 5000123, to: "test@example.org" });
+  await claimWithdrawal(node, key, id);
+  await assert.rejects(claimWithdrawal(node, key, null), { status: 404 });
+  assert.deepEqual(requests.map(r => JSON.parse(r.body)), [
+    { request_id: id, expected_msats: 5000123, lightning_address: "test@example.org" },
+    { request_id: id },
+    { request_id: null },
+  ]);
+  assert.ok(requests.every(r => r.url === node + "/v1/balance/refund/claim" && r.method === "POST"));
 });
 
 test("an incomplete balance cannot authorize a payout", async (t) => {
   replies(t, {}, null, { balance: 0, reserved: -1, total_spent: 0 });
   await assert.rejects(balanceInfo(node, key), { code: "invalid_response" });
+  await assert.rejects(balanceInfo(node, key), { code: "invalid_response" });
   await assert.rejects(checkWithdrawal(node, key, 1000), { code: "invalid_response" });
-  await assert.rejects(checkWithdrawal(node, key, "retry"), { code: "invalid_response" });
 });
 
 test("settlement is monotonic, including missing keys, late payments and manual recovery", () => {

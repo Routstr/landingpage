@@ -11,6 +11,7 @@ import {
   ask,
   balanceInfo,
   checkWithdrawal,
+  claimWithdrawal,
   cleanNode,
   createInvoice,
   hostOf,
@@ -65,7 +66,7 @@ type Card =
   | { kind: "added"; sats: number | null; node?: string }
   | { kind: "key"; node: string; key: string }
   /** A take-out the node was asked for and whose answer has not come: kept, so it can be asked again. */
-  | { kind: "out"; node: string; to: string | null; unconfirmed?: boolean }
+  | { kind: "out"; node: string; to: string | null; requestId?: string; unconfirmed?: boolean }
   | { kind: "sent"; sats: number; to: string };
 type InvoiceCard = Extract<Card, { kind: "invoice" }>;
 type Look =
@@ -588,10 +589,10 @@ export function TopUp() {
     run("out", async () => {
       const from = retry?.node ?? node;
       const payoutKey = retry ? keys[from] : nodeKey;
-      const expected = retry ? "retry" : known?.msats;
-      if (!payoutKey || expected === undefined) return;
+      if (!payoutKey || (!retry && !known)) return;
+      const payment = !retry && known ? { msats: known.msats, to } : undefined;
       try {
-        await checkWithdrawal(from, payoutKey, expected);
+        if (payment) await checkWithdrawal(from, payoutKey, payment.msats);
       } catch (error) {
         setLook(null);
         refresh();
@@ -600,17 +601,18 @@ export function TopUp() {
       if (book.current.keys[from] !== payoutKey || (!retry && pickedNow.current !== from)) {
         throw new NodeError("The key or node changed. Check the balance again.", 0);
       }
-      const asked: Card = retry ?? { kind: "out", node: from, to };
-      const text = JSON.stringify(asked);
-      if (save(KEPT, text)) keptCard.current = text;
+      const asked: Card = retry ?? { kind: "out", node: from, to, requestId: crypto.randomUUID() };
+      if (!retry) {
+        const text = JSON.stringify(asked);
+        if (!save(KEPT, text)) {
+          throw new NodeError("Could not save the recovery ID. Allow browser storage or free up space before taking out funds.", 0);
+        }
+        keptCard.current = text;
+      }
       setCard(asked);
       let paid: Refund;
       try {
-        paid = await ask<Refund>(from, "/v1/balance/refund", {
-          key: payoutKey,
-          body: to ? { lightning_address: to } : {},
-          wait: 90_000,
-        });
+        paid = await claimWithdrawal(from, payoutKey, asked.requestId ?? null, payment);
       } catch (error) {
         const said = error instanceof NodeError ? error : null;
         const rejected = said && said.status >= 400 && said.status < 500 && said.code !== "refund_in_progress";
@@ -620,6 +622,9 @@ export function TopUp() {
         // the node may have paid out all the same: the balance shown is asked again before "Not now" is offered
         setLook(null);
         refresh();
+        if (said?.status === 404 && !retry) {
+          throw new NodeError("This node needs an update to support safe take-outs. Contact its operator.", 404);
+        }
         throw error;
       }
       const sats = paid.sats ? Number(paid.sats) : inSats(Number(paid.msats));
@@ -857,7 +862,7 @@ export function TopUp() {
           ? { title: "Taking out…", text: `Asking ${hostOf(card.node)}. This can take a minute.` }
           : {
               title: "This take-out is not finished.",
-              text: `${hostOf(card.node)} was asked to pay out, and its answer did not arrive. Ask again to check for the payout if the balance is zero.`,
+              text: `${hostOf(card.node)} was asked to pay out, and its answer did not arrive. Ask again to check the original payout.`,
               actions: (
                 <>
                   <button type="button" disabled={!!busy || !keys[card.node]} onClick={() => takeOut(card.to, card)}>

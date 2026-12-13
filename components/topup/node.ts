@@ -155,15 +155,31 @@ export async function createInvoice(node: string, key: string, sats: number) {
   return made;
 }
 
-// Core replays a previous refund at zero. With a funded key the same request can start a new payout.
-export async function checkWithdrawal(node: string, key: string, expectedMsats: number | "retry") {
+export async function checkWithdrawal(node: string, key: string, expectedMsats: number) {
   const { balance, reserved } = await balanceInfo(node, key);
   if (reserved) throw new NodeError("Wait for open requests to finish.", 0, "refund_ongoing_requests");
-  if (expectedMsats === "retry") {
-    if (balance > 0) throw new NodeError("This key has funds. Check your wallet before starting a new take-out.", 0);
-  } else if (!balance || balance !== expectedMsats) {
+  if (!balance || balance !== expectedMsats) {
     throw new NodeError("The balance changed. Check the new amount before taking it out.", 0);
   }
+}
+
+// Omitting the amount only looks up a receipt. Never fall back to /refund on
+// older nodes, which would treat a lookup as a new payout after a deposit.
+export function claimWithdrawal(
+  node: string,
+  key: string,
+  requestId: string | null,
+  payment?: { msats: number; to: string | null }
+) {
+  return ask<Refund>(node, "/v1/balance/refund/claim", {
+    key,
+    body: {
+      request_id: requestId,
+      expected_msats: payment?.msats,
+      lightning_address: payment?.to ?? undefined,
+    },
+    wait: 90_000,
+  });
 }
 
 /** Never let a delayed pending response turn a received payment back into a payable one. */
