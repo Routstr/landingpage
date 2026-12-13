@@ -7,7 +7,7 @@ import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import { NostrMark, XMark } from "@/components/icons/platformIcons";
 import { mountLight } from "./surface";
-import { blow } from "@/components/try/light/wind";
+import { blow, prepareWords } from "@/components/try/light/wind";
 import "./light.css";
 
 const CHAT = "https://chat.routstr.com";
@@ -189,6 +189,12 @@ function Headline({ live, light }: { live: boolean; light: React.RefObject<Retur
   const air = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!live || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const row = words.current;
+    if (!row) return;
+    let cancelPrep: (() => void) | undefined;
+    const warmup = window.setTimeout(() => {
+      if (document.fonts.status === "loaded") cancelPrep = prepareWords(row);
+    }, TURN_MS / 2);
     const ends = () => light.current?.ends ?? [];
     const trackEnds = (tracking: boolean) => light.current?.send({ tracking });
     let still = () => {};
@@ -212,6 +218,8 @@ function Headline({ live, light }: { live: boolean; light: React.RefObject<Retur
     }, TURN_MS);
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(warmup);
+      cancelPrep?.();
       window.clearTimeout(track);
       trackEnds(false);
       still();
@@ -224,7 +232,7 @@ function Headline({ live, light }: { live: boolean; light: React.RefObject<Retur
         <b className="lt-turn" aria-hidden="true" ref={words}>
           {turns.map((word, i) => (
             <span key={word} data-on={i === at || undefined}>
-              {word}
+              {word}<i className="inline-block" />
             </span>
           ))}
         </b>
