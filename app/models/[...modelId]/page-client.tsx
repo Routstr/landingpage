@@ -11,7 +11,7 @@ import { Money } from "@/components/layout/Money";
 import { Kinds } from "@/components/layout/Kinds";
 import { companyIn } from "@/components/stats/model-company-icon";
 import { ModelReviews } from "@/components/ModelReviews";
-import { Model, Provider, getModelNameWithoutProvider } from "@/app/data/models";
+import { Model, Provider, displayRates, getModelNameWithoutProvider } from "@/app/data/models";
 import { useNodeLists } from "@/lib/use-node-lists";
 import { usePricingView } from "@/app/contexts/PricingContext";
 import { fetchListPrices, fetchReviewLabels } from "@/lib/api/price-sources";
@@ -19,7 +19,7 @@ import { isApproved, requestCost, type TokenRates } from "@/lib/price-radar";
 import { usageKey, useModelUsage } from "@/lib/model-usage";
 import { getLocalCashuToken, setLocalCashuToken } from "@/utils/storageUtils";
 import { wholeSentences } from "@/lib/describe";
-import { formatCompactContextLength, formatCompactCount, formatCompactPriceValue } from "@/lib/number-format";
+import { formatCompactContextLength, formatCompactCount, formatTokenPrice } from "@/lib/number-format";
 import "@/components/layout/pages.css";
 import "./model.css";
 
@@ -157,15 +157,6 @@ export default function ModelDetailPage() {
     const made = one.architecture?.output_modalities ?? [];
     return !made.includes("image") || made.includes("text");
   };
-  const freeAt = (one: Model) => !one.sats_unpriced && byToken(one) && requestCost(one.sats_pricing) === 0;
-  const price = (value: number | undefined, free = false) =>
-    !value || !(value > 0)
-      ? free
-        ? "0"
-        : "—"
-      : value * 1_000_000 < 0.005
-        ? "<0.01"
-        : formatCompactPriceValue(value * 1_000_000, { fixedSmallDecimals: !sats });
   const base = selected?.provider.endpoint_url
     ? selected.provider.endpoint_url.endsWith("/v1")
       ? selected.provider.endpoint_url
@@ -304,8 +295,8 @@ export default function ModelDetailPage() {
                     {entry.provider.name}
                     {reviewed && !approved(entry.provider) && <i>not routed</i>}
                   </span>
-                  <span><Money sats={sats}>{price(sats ? entry.model.sats_pricing?.prompt : entry.model.pricing?.prompt, freeAt(entry.model))}</Money></span>
-                  <span><Money sats={sats}>{price(sats ? entry.model.sats_pricing?.completion : entry.model.pricing?.completion, freeAt(entry.model))}</Money></span>
+                  <span><Money sats={sats}>{formatTokenPrice(displayRates(entry.model, sats).prompt, sats)}</Money></span>
+                  <span><Money sats={sats}>{formatTokenPrice(displayRates(entry.model, sats).completion, sats)}</Money></span>
                 </button>
               ))}
             </div>
@@ -319,11 +310,11 @@ export default function ModelDetailPage() {
                 <b>{selected.provider.name}</b>
                 <dl>
                   <div>
-                    <dd>{price(sats ? selected.model.sats_pricing?.prompt : selected.model.pricing?.prompt, freeAt(selected.model))}</dd>
+                    <dd>{formatTokenPrice(displayRates(selected.model, sats).prompt, sats)}</dd>
                     <dt>input</dt>
                   </div>
                   <div>
-                    <dd>{price(sats ? selected.model.sats_pricing?.completion : selected.model.pricing?.completion, freeAt(selected.model))}</dd>
+                    <dd>{formatTokenPrice(displayRates(selected.model, sats).completion, sats)}</dd>
                     <dt>output</dt>
                   </div>
                   {against !== null && (

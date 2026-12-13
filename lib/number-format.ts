@@ -95,3 +95,10 @@ export function formatSatsPriceValue(value: number): string {
   if (!Number.isFinite(value)) return "0";
   return getFormatter("standard", 0, 0).format(value);
 }
+
+export function formatTokenPrice(value: number | undefined, sats: boolean): string {
+  if (value === undefined) return "—";
+  if (value === 0) return "0";
+  const perMillion = value * 1_000_000;
+  return perMillion < 0.005 ? "<0.01" : formatCompactPriceValue(perMillion, { fixedSmallDecimals: !sats });
+}

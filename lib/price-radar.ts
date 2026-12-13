@@ -35,6 +35,16 @@ export interface TokenRates {
 const isRate = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 
+/** Nodes may encode rates as decimal strings. A missing quote is never a zero. */
+export function tokenRate(value: unknown): number | undefined {
+  if (typeof value !== "string") return isRate(value) ? value : undefined;
+  const text = value.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
+  const n = Number(text);
+  if (n === 0 && /[1-9]/.test(text.split(/e/i)[0])) return undefined;
+  return isRate(n) ? n : undefined;
+}
+
 /**
  * What one basket costs at these rates, or null when the prompt or completion
  * rate is not a price. A cache-read rate that is missing or 0 bills at the
@@ -190,8 +200,6 @@ export function canonicalModelId(
 export function indexListPrices(
   models: readonly { id?: unknown; pricing?: Record<string, unknown> | null }[]
 ): Map<string, TokenRates> {
-  const rate = (value: unknown) =>
-    value === undefined || value === null || value === "" ? null : Number(value);
   const byId = new Map<string, TokenRates>();
   const byBareName = new Map<string, TokenRates | null>();
   const same = (a: TokenRates, b: TokenRates) =>
@@ -201,9 +209,9 @@ export function indexListPrices(
   for (const model of models) {
     if (typeof model.id !== "string" || !model.pricing) continue;
     const rates = {
-      prompt: rate(model.pricing.prompt),
-      completion: rate(model.pricing.completion),
-      input_cache_read: rate(model.pricing.input_cache_read),
+      prompt: tokenRate(model.pricing.prompt),
+      completion: tokenRate(model.pricing.completion),
+      input_cache_read: tokenRate(model.pricing.input_cache_read),
     };
     byId.set(model.id, rates);
     const bare = model.id.slice(model.id.lastIndexOf("/") + 1);
