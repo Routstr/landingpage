@@ -118,6 +118,8 @@ const put = (all: Record<string, string>, at: string, value: string) => {
 function explain(error: unknown): string {
   if (!(error instanceof NodeError)) return "Something went wrong. Try again.";
   switch (error.code) {
+    case "refund_new_id_required":
+      return "This take-out failed. Your balance was restored. Check the amount before starting a new take-out.";
     case "refund_in_progress":
       return "A take-out for this key is already running. Try again in a minute.";
     case "refund_ongoing_requests":
@@ -616,8 +618,9 @@ export function TopUp() {
       } catch (error) {
         const said = error instanceof NodeError ? error : null;
         const rejected = said && said.status >= 400 && said.status < 500 && said.code !== "refund_in_progress";
-        // A rejected retry says nothing about the outcome of the original request.
-        if (said?.code === "invalid_response" || (retry && rejected)) setCard({ ...asked, unconfirmed: true });
+        // Only a confirmed failure ends recovery. Never start another payout automatically.
+        if (said?.code === "refund_new_id_required") setCard(null);
+        else if (said?.code === "invalid_response" || (retry && rejected)) setCard({ ...asked, unconfirmed: true });
         else if (rejected) setCard(null);
         // the node may have paid out all the same: the balance shown is asked again before "Not now" is offered
         setLook(null);
