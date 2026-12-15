@@ -135,6 +135,8 @@ export function ProviderReviews({ providerNpub }: ProviderReviewsProps) {
         setUpvoteCounts((prev) => ({ ...prev, [signed.id]: (prev[signed.id] || 0) + 1 }));
         try { await publishEvent("+", 7, [["e", signed.id],["p", signed.pubkey]]); } catch {}
         setReviewText("");
+      } else {
+        setError("Review not published. Check your Nostr account and try again.");
       }
     } catch { setError("Error submitting review"); }
     finally { setIsSubmitting(false); }
@@ -187,7 +189,7 @@ export function ProviderReviews({ providerNpub }: ProviderReviewsProps) {
             </Button>
             <button onClick={logout} className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-4">Log out ({publicKey?.slice(0, 8)})</button>
           </div>
-          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
         </div>
       ) : (
         <Button onClick={() => setLoginOpen(true)} variant="outline" className="mb-12">Login with Nostr to Review</Button>
@@ -255,18 +257,27 @@ export function ProviderReviews({ providerNpub }: ProviderReviewsProps) {
             <DialogDescription className="text-muted-foreground text-xs">Use an extension or paste your nsec to sign review events.</DialogDescription>
           </DialogHeader>
           <div className="space-y-6 pt-4">
-            <Button className="w-full" onClick={async () => { if (await login()) setLoginOpen(false); }}>Connect Extension</Button>
+            <Button className="w-full" onClick={async () => {
+              if (await login()) setLoginOpen(false);
+              else setError("Could not connect to a Nostr extension.");
+            }}>Connect Extension</Button>
             <div className="space-y-3">
               <span className="text-[10px] text-muted-foreground uppercase font-bold">Or use Private Key</span>
               <Input
                 type="password"
+                autoComplete="off"
+                aria-label="Nostr private key"
                 value={nsecInput}
                 onChange={e => setNsecInput(e.target.value)}
                 className="h-10 border-border bg-card text-xs text-foreground placeholder:text-muted-foreground"
                 placeholder="nsec1..."
               />
-              <Button variant="outline" className="w-full" onClick={() => { if (loginWithNsec(nsecInput)) setLoginOpen(false); }}>Login with nsec</Button>
+              <Button variant="outline" className="w-full" onClick={() => {
+                if (loginWithNsec(nsecInput.trim())) setLoginOpen(false);
+                else setError("Check your private key and try again.");
+              }}>Login with nsec</Button>
             </div>
+            {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
           </div>
         </DialogContent>
       </Dialog>

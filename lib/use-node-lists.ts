@@ -15,6 +15,8 @@ const KEEP_MS = 7 * 24 * 60 * 60_000;
    localStorage (every node's every model), so they live in IndexedDB. Any
    failure here just means there is nothing saved. */
 const STORE = "lists";
+// Earlier records replaced missing prices with zeros.
+const CACHE_KEY = "rates-v2";
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("routstr-node-lists", 1);
@@ -27,7 +29,7 @@ async function readSaved(): Promise<NodeList[] | null> {
   try {
     const db = await open();
     const saved = await new Promise<{ at: number; nodes: NodeList[] } | undefined>((resolve, reject) => {
-      const request = db.transaction(STORE).objectStore(STORE).get("latest");
+      const request = db.transaction(STORE).objectStore(STORE).get(CACHE_KEY);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -40,7 +42,9 @@ async function readSaved(): Promise<NodeList[] | null> {
 async function save(nodes: NodeList[]) {
   try {
     const db = await open();
-    db.transaction(STORE, "readwrite").objectStore(STORE).put({ at: Date.now(), nodes }, "latest");
+    const store = db.transaction(STORE, "readwrite").objectStore(STORE);
+    store.delete("latest");
+    store.put({ at: Date.now(), nodes }, CACHE_KEY);
     db.close();
   } catch {
     // nothing is saved: the next visit loads as a first one

@@ -9,6 +9,7 @@ import { InfoPill } from "@/components/client/InfoPill";
 import { MintsPill } from "@/components/client/MintsPill";
 import { usePricingView } from "@/app/contexts/PricingContext";
 import {
+  displayRates,
   fetchModels,
   getProviderById,
   getProviderFeatures,
@@ -23,7 +24,7 @@ import { modelHref } from "@/lib/utils";
 import { ArrowLeft, ChevronsUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import {
   formatCompactContextLength,
-  formatCompactPriceValue,
+  formatTokenPrice,
 } from "@/lib/number-format";
 
 export default function ProviderPage() {
@@ -59,8 +60,9 @@ export default function ProviderPage() {
       const direction = sort.direction === "asc" ? 1 : -1;
       if (sort.key === "name") return a.name.localeCompare(b.name) * direction;
       if (sort.key === "price") {
-        const aVal = currency === "sats" ? a.sats_pricing?.completion ?? 0 : a.pricing?.completion ?? 0;
-        const bVal = currency === "sats" ? b.sats_pricing?.completion ?? 0 : b.pricing?.completion ?? 0;
+        const aVal = displayRates(a, currency === "sats").completion;
+        const bVal = displayRates(b, currency === "sats").completion;
+        if (aVal === undefined || bVal === undefined) return Number(aVal === undefined) - Number(bVal === undefined);
         return (aVal - bVal) * direction;
       }
       if (sort.key === "context") return (a.context_length - b.context_length) * direction;
@@ -216,18 +218,14 @@ export default function ProviderPage() {
                       <div className="flex items-center justify-end gap-1.5">
                         <span className="text-muted-foreground font-medium">in</span>
                         <span className="text-foreground font-mono">
-                          {currency === "sats"
-                            ? formatCompactPriceValue(model.sats_pricing.prompt * 1_000_000)
-                            : formatCompactPriceValue(model.pricing.prompt * 1_000_000, { fixedSmallDecimals: true })}
+                          {formatTokenPrice(displayRates(model, currency === "sats").prompt, currency === "sats")}
                         </span>
                         <span className="text-[9px] text-muted-foreground whitespace-nowrap">{priceUnit}</span>
                       </div>
                       <div className="flex items-center justify-end gap-1.5">
                         <span className="text-muted-foreground font-medium">out</span>
                         <span className="text-foreground font-mono">
-                          {currency === "sats"
-                            ? formatCompactPriceValue(model.sats_pricing.completion * 1_000_000)
-                            : formatCompactPriceValue(model.pricing.completion * 1_000_000, { fixedSmallDecimals: true })}
+                          {formatTokenPrice(displayRates(model, currency === "sats").completion, currency === "sats")}
                         </span>
                         <span className="text-[9px] text-muted-foreground whitespace-nowrap">{priceUnit}</span>
                       </div>

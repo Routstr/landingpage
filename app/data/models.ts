@@ -7,6 +7,7 @@ export interface PerRequestLimits {
   readonly [key: string]: number | undefined;
 }
 
+import { tokenRate } from "@/lib/price-radar";
 import {
   canFetchFromThisPage,
   fetchProvidersList,
@@ -32,8 +33,8 @@ export interface Model {
     instruct_type: string | null;
   };
   pricing: {
-    prompt: number;
-    completion: number;
+    prompt?: number;
+    completion?: number;
     request: number;
     image: number;
     web_search: number;
@@ -42,8 +43,8 @@ export interface Model {
     input_cache_read?: number;
   };
   sats_pricing: {
-    prompt: number;
-    completion: number;
+    prompt?: number;
+    completion?: number;
     request: number;
     image: number;
     web_search: number;
@@ -54,7 +55,7 @@ export interface Model {
   per_request_limits: PerRequestLimits | null;
   /** Other ids the node serves this model under. */
   alias_ids?: readonly string[];
-  /** True when the node published no sats_pricing (the zeros are filler). */
+  /** True when the node omitted a usable input or output price in sats. */
   sats_unpriced?: boolean;
   /** True when the node says the model can reason before it answers. */
   reasons?: boolean;
@@ -102,6 +103,18 @@ type RawModel = {
   alias_ids?: unknown;
   reasoning?: unknown;
 };
+
+/** Hide placeholder zeros without changing the rates used for routing. */
+export function displayRates(model: Model, sats: boolean) {
+  const rates = sats ? model.sats_pricing : model.pricing;
+  const outputs = model.architecture.output_modalities;
+  const imageOnly = outputs.includes("image") && !outputs.includes("text");
+  const paidInSats = (model.sats_pricing.prompt ?? 0) > 0 || (model.sats_pricing.completion ?? 0) > 0;
+  if (rates.prompt === 0 && rates.completion === 0 && (imageOnly || (!sats && paidInSats))) {
+    return { prompt: undefined, completion: undefined };
+  }
+  return rates;
+}
 
 function isUnknownProviderName(name: string): boolean {
   const normalized = name.trim().toLowerCase();
@@ -215,46 +228,49 @@ export async function fetchModels(
               const m = await modelsRes.value.json();
               const arr: RawModel[] = Array.isArray(m?.data) ? m.data : [];
               providerModels = arr.flatMap((rawModel) => {
-                const id = rawModel.id || rawModel.name;
-                if (!id) return [];
+                const id = rawModel?.id || rawModel?.name;
+                if (typeof id !== "string" || !id.trim()) return [];
+                const modalities = (items: unknown): string[] =>
+                  Array.isArray(items) ? items.filter((item) => typeof item === "string") : [];
+                const outputs = modalities(rawModel.architecture?.output_modalities);
+                const rates = (source: RawModel["pricing"]) => {
+                  const prompt = tokenRate(source?.prompt);
+                  const completion = tokenRate(source?.completion);
+                  return { prompt, completion, input_cache_read: tokenRate(source?.input_cache_read) };
+                };
+                const sats = rates(rawModel.sats_pricing);
 
                 const contextLength = rawModel.context_length ?? 0;
                 const model: Model = {
                   id,
-                  name: rawModel.name || id,
+                  name: typeof rawModel.name === "string" && rawModel.name ? rawModel.name : id,
                   created: rawModel.created ?? 0,
-                  description: rawModel.description ?? "",
+                  description: typeof rawModel.description === "string" ? rawModel.description : "",
                   context_length: contextLength,
                   architecture: {
                     modality: rawModel.architecture?.modality ?? "",
-                    input_modalities:
-                      rawModel.architecture?.input_modalities ?? [],
-                    output_modalities:
-                      rawModel.architecture?.output_modalities ?? [],
+                    input_modalities: modalities(rawModel.architecture?.input_modalities),
+                    output_modalities: outputs,
                     tokenizer: rawModel.architecture?.tokenizer ?? "",
                     instruct_type: rawModel.architecture?.instruct_type ?? null,
                   },
                   pricing: {
-                    prompt: rawModel.pricing?.prompt ?? 0,
-                    completion: rawModel.pricing?.completion ?? 0,
+                    ...rates(rawModel.pricing),
                     request: rawModel.pricing?.request ?? 0,
                     image: rawModel.pricing?.image ?? 0,
                     web_search: rawModel.pricing?.web_search ?? 0,
                     internal_reasoning:
                       rawModel.pricing?.internal_reasoning ?? 0,
                     max_cost: rawModel.pricing?.max_cost ?? 0,
-                    input_cache_read: rawModel.pricing?.input_cache_read,
                   },
                   sats_pricing: {
-                    prompt: rawModel.sats_pricing?.prompt ?? 0,
-                    completion: rawModel.sats_pricing?.completion ?? 0,
+                    ...sats,
                     request: rawModel.sats_pricing?.request ?? 0,
                     image: rawModel.sats_pricing?.image ?? 0,
                     web_search: rawModel.sats_pricing?.web_search ?? 0,
                     internal_reasoning:
                       rawModel.sats_pricing?.internal_reasoning ?? 0,
                     max_cost: rawModel.sats_pricing?.max_cost ?? 0,
-                    input_cache_read: rawModel.sats_pricing?.input_cache_read,
                   },
                   per_request_limits: rawModel.per_request_limits ?? null,
                   alias_ids: Array.isArray(rawModel.alias_ids)
@@ -262,7 +278,7 @@ export async function fetchModels(
                         (alias): alias is string => typeof alias === "string"
                       )
                     : undefined,
-                  sats_unpriced: !rawModel.sats_pricing,
+                  sats_unpriced: sats.prompt === undefined || sats.completion === undefined,
                   reasons: Boolean(rawModel.reasoning),
                   top_provider: {
                     context_length: contextLength,
@@ -372,8 +388,8 @@ export function getPrimaryProviderForModel(
   const entries = modelProviderEntries.get(modelId);
   if (entries && entries.length > 0) {
     const cheapest = [...entries].sort((a, b) => {
-      const aPrice = a.model.sats_pricing?.completion ?? 0;
-      const bPrice = b.model.sats_pricing?.completion ?? 0;
+      const aPrice = a.model.sats_pricing?.completion ?? Infinity;
+      const bPrice = b.model.sats_pricing?.completion ?? Infinity;
       return aPrice - bPrice;
     })[0];
     return cheapest?.provider;
@@ -439,6 +455,6 @@ export function getModelsByProvider(providerId: string): Model[] {
   const models = providerModelMap.get(providerId) || [];
   return [...models].sort(
     (a, b) =>
-      (a.sats_pricing?.completion ?? 0) - (b.sats_pricing?.completion ?? 0)
+      (a.sats_pricing?.completion ?? Infinity) - (b.sats_pricing?.completion ?? Infinity)
   );
 }

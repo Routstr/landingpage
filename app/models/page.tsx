@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { SiteShell } from "@/components/layout/site-shell";
-import { getModelNameWithoutProvider, type Model } from "@/app/data/models";
+import { displayRates, getModelNameWithoutProvider, type Model } from "@/app/data/models";
 import { useNodeLists } from "@/lib/use-node-lists";
 import { wholeSentences } from "@/lib/describe";
 import { modelHref } from "@/lib/utils";
 import { usePricingView } from "@/app/contexts/PricingContext";
 import { ArrowDown, ArrowRight, ArrowUp, Search } from "lucide-react";
-import { formatCompactContextLength, formatCompactCount, formatCompactPriceValue } from "@/lib/number-format";
+import { formatCompactContextLength, formatCompactCount, formatTokenPrice } from "@/lib/number-format";
 import { usageKey, useModelUsage } from "@/lib/model-usage";
 import { fetchListData, fetchModelIdMappings, fetchReviewLabels, type ListData } from "@/lib/api/price-sources";
 import { canonicalModelId, isApproved, requestCost, type ModelIdMappings } from "@/lib/price-radar";
@@ -20,7 +20,7 @@ import { Kinds } from "@/components/layout/Kinds";
 import "@/components/layout/pages.css";
 
 /** A node that sells a model, and what it asks for it. */
-type Rates = { prompt: number; completion: number; input_cache_read?: number };
+type Rates = { prompt?: number; completion?: number; input_cache_read?: number };
 type Seller = {
   name: string;
   /** Sats for one request as apps price it (lib/price-radar): what nodes are ranked by.
@@ -203,12 +203,6 @@ export default function ModelsPage() {
     const reviewed = labels.size > 0;
     const approved = (seller: Seller) =>
       !reviewed || isApproved(keysAt.get(place(seller.endpoint)) ?? [seller.pubkey], labels);
-    const rates = (from: Rates | undefined): Rates => ({
-      prompt: from?.prompt ?? 0,
-      completion: from?.completion ?? 0,
-      input_cache_read: from?.input_cache_read,
-    });
-
     const byKey = new Map<string, Entry>();
     for (const { provider, models } of nodes) {
       for (const model of models) {
@@ -226,8 +220,8 @@ export default function ModelsPage() {
           endpoint: provider.endpoint_url,
           model,
           as: id,
-          sats: rates(model.sats_pricing),
-          usd: rates(model.pricing),
+          sats: displayRates(model, true),
+          usd: displayRates(model, false),
         });
         const created = getStableCreated(model) || normalizeCreated(model.created);
         if (created > 0 && (entry.created === 0 || created < entry.created)) entry.created = created;
@@ -281,8 +275,6 @@ export default function ModelsPage() {
         name: names[0] ?? entry.id,
         company: companyIn(entry.spellings.join(" ")),
         against: mine !== null && theirs ? mine / theirs : null,
-        // the node apps pick asks nothing for it
-        free: cheapest.route && cheapest.cost === 0 && byToken(cheapest.model),
         score: list.scores.get(entry.id) ?? null,
         thinks: entry.sellers.some((seller) => seller.model.reasons),
         requests,
@@ -293,8 +285,7 @@ export default function ModelsPage() {
     });
   }, [nodes, mappings, labels, list, usage.requests]);
 
-  // going up in price, a model with no price comes last, not first; a free one is first
-  const asked = (free: boolean, value: number) => (value > 0 || free || sortConfig.direction === "desc" ? value : Infinity);
+  const asked = (value?: number) => value ?? (sortConfig.direction === "desc" ? -Infinity : Infinity);
   const needle = searchTerm.trim().toLowerCase();
 
   const does = (entry: (typeof entries)[number], which: Kind) => {
@@ -364,10 +355,10 @@ export default function ModelsPage() {
           comparison = a.context - b.context;
           break;
         case "input":
-          comparison = asked(a.free, rates(a).prompt) - asked(b.free, rates(b).prompt) || 0;
+          comparison = asked(rates(a).prompt) - asked(rates(b).prompt) || 0;
           break;
         case "output":
-          comparison = asked(a.free, rates(a).completion) - asked(b.free, rates(b).completion) || 0;
+          comparison = asked(rates(a).completion) - asked(rates(b).completion) || 0;
           break;
         case "used":
           // the most used first; among the unused, the newest
@@ -461,18 +452,6 @@ export default function ModelsPage() {
 
   // the list is long: it shows its first rows, and more only when asked
   const left = filteredModels.length - shown;
-
-  /** A rate for a million tokens. Nothing is a dash, unless the node is known to ask nothing: then it is 0. */
-  const price = (value: number, free = false) =>
-    !(value > 0)
-      ? free
-        ? "0"
-        : "—"
-      : value * 1_000_000 < 0.005
-        ? "<0.01"
-        : currency === "sats"
-        ? formatCompactPriceValue(value * 1_000_000)
-        : formatCompactPriceValue(value * 1_000_000, { fixedSmallDecimals: true });
 
   /** The picked node's price against OpenRouter's, as the percent it is under or over. */
   const versus = (against: number | null) => {
@@ -778,8 +757,8 @@ export default function ModelsPage() {
                               ? "—"
                               : "·"}
                     </span>
-                    <span className="pg-num pg-end">{price(sats ? entry.sats.prompt : entry.usd.prompt, entry.free)}</span>
-                    <span className="pg-num pg-end">{price(sats ? entry.sats.completion : entry.usd.completion, entry.free)}</span>
+                    <span className="pg-num pg-end">{formatTokenPrice(sats ? entry.sats.prompt : entry.usd.prompt, sats)}</span>
+                    <span className="pg-num pg-end">{formatTokenPrice(sats ? entry.sats.completion : entry.usd.completion, sats)}</span>
                     <span
                       className="pg-num pg-end pg-hide"
                       data-quiet
@@ -869,8 +848,8 @@ export default function ModelsPage() {
                       {node.name}
                       {!node.approved && <i>not routed</i>}
                     </Link>
-                    <span>{price(sats ? node.sats.prompt : node.usd.prompt, node.route && node.cost === 0 && byToken(node.model))}</span>
-                    <span>{price(sats ? node.sats.completion : node.usd.completion, node.route && node.cost === 0 && byToken(node.model))}</span>
+                    <span>{formatTokenPrice(sats ? node.sats.prompt : node.usd.prompt, sats)}</span>
+                    <span>{formatTokenPrice(sats ? node.sats.completion : node.usd.completion, sats)}</span>
                   </li>
                 ))}
               </ul>

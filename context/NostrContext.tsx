@@ -9,8 +9,7 @@ import {
   getDefaultRelays,
   decodePrivateKey,
   getPublicKeyFromPrivateKey,
-  signEventWithPrivateKey,
-  signEvent as signWithExtension
+  signEventWithPrivateKey
 } from '@/lib/nostr';
 import type { Event } from 'nostr-tools';
 
@@ -18,7 +17,6 @@ type NostrContextType = {
   publicKey: string | null;
   isAuthenticated: boolean;
   isNostrAvailable: boolean;
-  privateKey: Uint8Array | null;
   login: () => Promise<boolean>;
   loginWithNsec: (nsec: string) => boolean;
   logout: () => void;
@@ -30,7 +28,6 @@ const NostrContext = createContext<NostrContextType>({
   publicKey: null,
   isAuthenticated: false,
   isNostrAvailable: false,
-  privateKey: null,
   login: async () => false,
   loginWithNsec: () => false,
   logout: () => {},
@@ -39,6 +36,16 @@ const NostrContext = createContext<NostrContextType>({
 });
 
 export const useNostr = () => useContext(NostrContext);
+
+function forgetExtension() {
+  try {
+    // Leave any legacy signing key alone. It may belong to a different account.
+    localStorage.removeItem('nostr_pubkey');
+    localStorage.removeItem('nostr_extension_pubkey');
+  } catch {
+    // Storage may be disabled.
+  }
+}
 
 export function NostrProvider({ children }: { children: ReactNode }) {
   const [publicKey, setPublicKey] = useState<string | null>(null);
@@ -55,23 +62,17 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     const newPool = createPool();
     setPool(newPool);
     
-    // Check for stored public key in localStorage
-    const storedPublicKey = localStorage.getItem('nostr_pubkey');
-    const storedPrivateKey = localStorage.getItem('nostr_nsec');
-    
-    if (storedPrivateKey) {
-      // If we have a stored private key, decode it and use it
-      const decodedPrivateKey = decodePrivateKey(storedPrivateKey);
-      if (decodedPrivateKey) {
-        setPrivateKey(decodedPrivateKey);
-        const derivedPublicKey = getPublicKeyFromPrivateKey(decodedPrivateKey);
-        setPublicKey(derivedPublicKey);
+    // Restore extension sessions only. A pasted signing key belongs to this page session.
+    try {
+      if (isNostrExtensionAvailable()) {
+        const saved = localStorage.getItem('nostr_extension_pubkey');
+        const legacy = !saved && !localStorage.getItem('nostr_nsec') ? localStorage.getItem('nostr_pubkey') : null;
+        setPublicKey(saved ?? legacy);
       }
-    } else if (storedPublicKey) {
-      // Otherwise just use the stored public key if available
-      setPublicKey(storedPublicKey);
+    } catch {
+      // Storage may be disabled.
     }
-    
+
     // Cleanup on unmount
     return () => {
       newPool.close(getDefaultRelays());
@@ -79,30 +80,17 @@ export function NostrProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (): Promise<boolean> => {
+    const pubkey = await getPublicKey();
+    if (!pubkey) return false;
+    setIsNostrAvailable(true);
+    setPrivateKey(null);
+    setPublicKey(pubkey);
     try {
-      const pubkey = await getPublicKey();
-      if (pubkey) {
-        setPublicKey(pubkey);
-        localStorage.setItem('nostr_pubkey', pubkey);
-
-        // Proactively request signing permission from the extension
-        // by attempting to sign a harmless event (not published).
-        // This ensures required permissions are granted up-front.
-        const signed = await signWithExtension('[routstr] permission check');
-        if (!signed) {
-          // If user denies signing permission, treat login as failed
-          // so UI can prompt the user appropriately.
-          localStorage.removeItem('nostr_pubkey');
-          setPublicKey(null);
-          return false;
-        }
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error('Error logging in with Nostr:', error);
-      return false;
+      localStorage.setItem('nostr_extension_pubkey', pubkey);
+    } catch {
+      // The extension still works for this visit.
     }
+    return true;
   };
 
   const loginWithNsec = (nsec: string): boolean => {
@@ -113,17 +101,11 @@ export function NostrProvider({ children }: { children: ReactNode }) {
       // Generate public key from private key
       const pubkey = getPublicKeyFromPrivateKey(decodedPrivateKey);
       
-      // Store credentials
+      forgetExtension();
       setPrivateKey(decodedPrivateKey);
       setPublicKey(pubkey);
-      
-      // Only store in localStorage if user opts in (with warning)
-      localStorage.setItem('nostr_pubkey', pubkey);
-      localStorage.setItem('nostr_nsec', nsec);
-      
       return true;
-    } catch (error) {
-      console.error('Error logging in with nsec:', error);
+    } catch {
       return false;
     }
   };
@@ -131,8 +113,7 @@ export function NostrProvider({ children }: { children: ReactNode }) {
   const logout = () => {
     setPublicKey(null);
     setPrivateKey(null);
-    localStorage.removeItem('nostr_pubkey');
-    localStorage.removeItem('nostr_nsec');
+    forgetExtension();
   };
 
   const publishEvent = async (content: string, kind = 1, tags: string[][] = []): Promise<Event | null> => {
@@ -159,7 +140,7 @@ export function NostrProvider({ children }: { children: ReactNode }) {
       }
       
       // Publish to relays
-      if (signedEvent) {
+      if (signedEvent && signedEvent.pubkey === publicKey) {
         await Promise.any(pool.publish(getDefaultRelays(), signedEvent));
         return signedEvent;
       }
@@ -175,7 +156,6 @@ export function NostrProvider({ children }: { children: ReactNode }) {
     publicKey,
     isAuthenticated: !!publicKey,
     isNostrAvailable,
-    privateKey,
     login,
     loginWithNsec,
     logout,

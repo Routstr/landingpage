@@ -1,7 +1,9 @@
+import { formatTokenPrice } from "../lib/number-format.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildRadar,
+  tokenRate,
   curatedModelIds,
   indexListPrices,
   isApproved,
@@ -224,4 +226,16 @@ test("a curated id a node only serves under a variant spelling still matches", (
     rows.filter((row) => curated.has(row.modelId)).map((row) => row.modelId),
     ["glm-5.3"]
   );
+});
+
+test("missing or invalid token prices stay unquoted, including on partially priced models", () => {
+  for (const value of [undefined, null, "", "   ", false, [], -1, "NaN", "0x00", "1e-999", Infinity]) {
+    const prompt = tokenRate(value);
+    assert.equal(formatTokenPrice(prompt, true), "—");
+    assert.equal(requestCost({ prompt, completion: 0 }), null);
+  }
+  assert.equal(formatTokenPrice(tokenRate("0"), false), "0");
+  assert.equal(formatTokenPrice(tokenRate("1e-10"), false), "<0.01");
+  assert.equal(formatTokenPrice(tokenRate("0.000002"), false), "2.00");
+  assert.equal(requestCost({ prompt: tokenRate("0"), completion: 0 }), 0);
 });
