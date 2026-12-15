@@ -1,26 +1,29 @@
-import fs from "node:fs/promises";
+import { pageMetadata } from "@/lib/metadata";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { notFound } from "next/navigation";
+import posts from "@/public/blog/index.json";
 import BlogPostPageClient from "./page-client";
 
-type BlogIndexItem = {
-  slug?: string;
-};
+type Props = { params: Promise<{ slug: string }> };
 
-export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
-  try {
-    const indexPath = path.join(process.cwd(), "public", "blog", "index.json");
-    const raw = await fs.readFile(indexPath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item) => (item as BlogIndexItem)?.slug)
-      .filter((slug): slug is string => typeof slug === "string" && slug.length > 0)
-      .map((slug) => ({ slug }));
-  } catch {
-    return [];
-  }
+export function generateStaticParams() {
+  return posts.map(({ slug }) => ({ slug }));
 }
 
-export default function BlogPostPage() {
-  return <BlogPostPageClient />;
+async function getPost(params: Props["params"]) {
+  const { slug } = await params;
+  return posts.find((post) => post.slug === slug) ?? notFound();
+}
+
+export async function generateMetadata({ params }: Props) {
+  const { title, description, slug } = await getPost(params);
+  const url = `/blog/${slug}`;
+  return pageMetadata(url, title, description, "article");
+}
+
+export default async function BlogPostPage({ params }: Props) {
+  const { slug } = await getPost(params);
+  const markdown = await readFile(path.join(process.cwd(), "public", "blog", slug + ".md"), "utf8");
+  return <BlogPostPageClient markdown={markdown} />;
 }

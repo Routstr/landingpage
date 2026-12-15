@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import BackButton from "@/components/BackButton";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import { InfoPill } from "@/components/client/InfoPill";
@@ -112,11 +111,11 @@ export default function ProviderPage() {
   return (
     <div className="flex min-h-screen flex-col bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground font-mono">
       <Header />
-      <main className="flex-grow py-12 md:py-20">
+      <main className="flex-grow pt-[72px] pb-12 sm:pt-[80px] md:pb-20">
         <div className="max-w-[1800px] mx-auto px-[clamp(1rem,5vw,5rem)]">
-          <BackButton fallbackHref="/providers" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors mb-12">
+          <Link href="/providers" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors mb-12">
             <ArrowLeft className="w-3 h-3" /> Back to Providers
-          </BackButton>
+          </Link>
 
           <div className="flex flex-col md:flex-row justify-between items-start gap-8 mb-16">
             <div className="flex-1">

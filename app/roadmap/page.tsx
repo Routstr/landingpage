@@ -1,13 +1,14 @@
-import BackButton from "@/components/BackButton";
+import { pageMetadata } from "@/lib/metadata";
+import Link from "next/link";
 import { PageContainer, SiteShell } from "@/components/layout/site-shell";
 import RoadmapTimeline, { RoadmapItem } from "@/components/RoadmapTimeline";
-import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
 
-export const metadata: Metadata = {
-  title: "Roadmap",
-  description: "Follow our journey to building a decentralized AI ecosystem. See upcoming features and milestones for Routstr.",
-};
+export const metadata = pageMetadata(
+  "/roadmap",
+  "Roadmap",
+  "Follow our journey to building a decentralized AI ecosystem. See upcoming features and milestones for Routstr."
+);
 
 export default function RoadmapPage() {
   const roadmapItems: RoadmapItem[] = [
@@ -82,9 +83,9 @@ export default function RoadmapPage() {
     <SiteShell className="font-mono">
       <section className="py-12 md:py-20 relative">
         <PageContainer className="w-full text-left">
-          <BackButton fallbackHref="/" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors mb-12">
+          <Link href="/" aria-label="Back to home" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors mb-12">
             <ArrowLeft className="w-3 h-3" /> Back
-          </BackButton>
+          </Link>
           
           <div className="text-left">
             <h1 className="text-2xl md:text-3xl font-medium text-foreground mb-6 tracking-tight">Roadmap</h1>

@@ -1,3 +1,4 @@
+import { pageMetadata } from "@/lib/metadata";
 import ProviderPageClient from "./page-client";
 import { fetchModels, providers } from "@/app/data/models";
 
@@ -12,6 +13,14 @@ export async function generateStaticParams(): Promise<Array<{ id: string }>> {
   } catch {
     return [{ id: "unavailable" }];
   }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const url = `/providers/${encodeURIComponent(id)}`;
+  const title = `Provider ${id}`;
+  const description = `Explore models, prices and reviews for ${id} on Routstr.`;
+  return pageMetadata(url, title, description);
 }
 
 export default function ProviderPage() {
