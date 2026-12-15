@@ -147,6 +147,8 @@ export function ModelReviews({ modelId, providersForModel }: ModelReviewsProps) 
         setUpvoteCounts((prev) => ({ ...prev, [signed.id]: (prev[signed.id] || 0) + 1 }));
         try { await publishEvent("+", 7, [["e", signed.id],["p", signed.pubkey]]); } catch {}
         setReviewText("");
+      } else {
+        setError("Review not published. Check your Nostr account and try again.");
       }
     } catch { setError("Error submitting review"); }
     finally { setIsSubmitting(false); }
@@ -229,7 +231,7 @@ export function ModelReviews({ modelId, providersForModel }: ModelReviewsProps) 
               Log out ({publicKey?.slice(0, 8)})
             </button>
           </div>
-          {error ? <p className="rv-error">{error}</p> : null}
+          {error ? <p role="alert" className="rv-error">{error}</p> : null}
         </div>
       )}
 

@@ -186,7 +186,7 @@ export default function ModelDetailPage() {
   const takes = model.architecture?.input_modalities ?? [];
   const gives = model.architecture?.output_modalities ?? [];
   const best = sellers[0] && approved(sellers[0].provider) && !sellers[0].model.sats_unpriced ? sellers[0] : null;
-  const mine = selected ? requestCost(selected.model.pricing) : null;
+  const mine = selected ? requestCost(displayRates(selected.model, false)) : null;
   const theirs = requestCost(listPrices.get(model.id));
   // a price above zero never reads as 100% under
   const against =

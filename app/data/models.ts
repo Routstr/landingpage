@@ -104,11 +104,13 @@ type RawModel = {
   reasoning?: unknown;
 };
 
-/** Zero token rates on an image-only model are placeholders. Keep the original rates for routing. */
+/** Hide placeholder zeros without changing the rates used for routing. */
 export function displayRates(model: Model, sats: boolean) {
   const rates = sats ? model.sats_pricing : model.pricing;
   const outputs = model.architecture.output_modalities;
-  if (rates.prompt === 0 && rates.completion === 0 && outputs.includes("image") && !outputs.includes("text")) {
+  const imageOnly = outputs.includes("image") && !outputs.includes("text");
+  const paidInSats = (model.sats_pricing.prompt ?? 0) > 0 || (model.sats_pricing.completion ?? 0) > 0;
+  if (rates.prompt === 0 && rates.completion === 0 && (imageOnly || (!sats && paidInSats))) {
     return { prompt: undefined, completion: undefined };
   }
   return rates;
