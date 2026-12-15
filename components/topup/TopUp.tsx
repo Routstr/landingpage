@@ -622,7 +622,6 @@ export function TopUp() {
         if (said?.code === "refund_new_id_required") setCard(null);
         else if (said?.code === "invalid_response" || (retry && rejected)) setCard({ ...asked, unconfirmed: true });
         else if (rejected) setCard(null);
-        // the node may have paid out all the same: the balance shown is asked again before "Not now" is offered
         setLook(null);
         refresh();
         if (said?.status === 404 && !retry) {
@@ -871,9 +870,8 @@ export function TopUp() {
                   <button type="button" disabled={!!busy || !keys[card.node]} onClick={() => takeOut(card.to, card)}>
                     Ask again
                   </button>
-                  {card.unconfirmed
-                    ? closer("I checked my wallet")
-                    : card.node === node && !!known?.sats && closer("Not now")}
+                  {/* A new deposit can refill the key while the original payout still needs recovery. */}
+                  {card.unconfirmed && closer("I checked my wallet")}
                 </>
               ),
             };
