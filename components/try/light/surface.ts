@@ -53,10 +53,18 @@ export function mountLight(box: HTMLElement, host: HTMLElement, column?: HTMLEle
     const rect = box.getBoundingClientRect();
     surface.send({ pointer: [(event.clientX - rect.left) / rect.width - 0.5, (event.clientY - rect.top) / rect.height - 0.5] });
   }
+  const showingFallback = () => !band && Number(getComputedStyle(host, "::before").opacity) > 0.1;
   function report(message: Output) {
     if (disposed) return;
-    if (message === "ready") host.dataset.ready = "";
-    else if (message === "lost") {
+    if (message === "ready") {
+      // The static frame may have appeared while the worker compiled the shaders.
+      if (!host.hasAttribute("data-warm") && showingFallback()) {
+        host.setAttribute("data-warm", "");
+        surface.send({ skipOpening: true });
+        return;
+      }
+      host.dataset.ready = "";
+    } else if (message === "lost") {
       if (band) delete host.dataset.ready;
       else host.dataset.ready = "flat";
       surface.dispose();
@@ -73,7 +81,7 @@ export function mountLight(box: HTMLElement, host: HTMLElement, column?: HTMLEle
   window.addEventListener("pointermove", point, { passive: true });
 
   const init = () => {
-    const warm = !band && Number(getComputedStyle(host, "::before").opacity) > 0.1;
+    const warm = showingFallback();
     host.toggleAttribute("data-warm", warm);
     return { band, view: view(), warm };
   };

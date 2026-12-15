@@ -459,13 +459,15 @@ export class Fibres {
 
   skipOpening() {
     this.time = OPENING;
+    if (this.running) this.draw(0, this.paused || this.frugal);
   }
 
   start() {
     cancelAnimationFrame(this.frame);
     if (this.dead || !this.glow?.scene || this.gl?.isContextLost()) return;
     const still = this.paused || this.frugal;
-    if (!this.running || still) this.draw(0, still);
+    // Resizing clears the canvas. Paint before waiting for the next timed frame.
+    this.draw(0, still);
     this.running = true;
     if (still) return;
     const interval = 1000 / (this.w < 760 ? 30 : 60);
@@ -499,11 +501,7 @@ export class Fibres {
     this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
-  private draw(dt: number, still = false) {
-    const gl = this.gl;
-    const scene = this.glow?.scene;
-    if (!gl || !this.glow || !this.fibre || !scene) return;
-
+  private advance(dt: number, still: boolean) {
     // a machine that cannot keep up gets fewer pixels, not a slower page
     // (a page is busy while it loads, whatever the machine: the first seconds do not count)
     this.age += dt;
@@ -512,7 +510,6 @@ export class Fibres {
       this.slow = 0;
       this.quality *= 0.78;
       this.resizeGlow();
-      return;
     }
 
     // the shape follows the page with a little weight, never a snap
@@ -535,6 +532,15 @@ export class Fibres {
     this.touch[1] += (this.touchTarget[1] - this.touch[1]) * 0.12;
 
     this.lifted += (this.lift - this.lifted) * (dt ? 1 - Math.exp(-dt * 22) : 1);
+  }
+
+  private draw(dt: number, still = false) {
+    // A resize repaints the current pose without finishing its transitions.
+    if (dt > 0 || still || !this.running) this.advance(dt, still);
+    const gl = this.gl;
+    const scene = this.glow?.scene;
+    if (!gl || !this.glow || !this.fibre || !scene) return;
+
     const { opening, list } = this.poses;
     let a: Pose;
     let b: Pose;

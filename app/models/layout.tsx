@@ -1,4 +1,3 @@
-import { NostrProvider } from "@/context/NostrContext";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -23,5 +22,5 @@ export default function ModelsLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <NostrProvider>{children}</NostrProvider>;
+  return <>{children}</>;
 }

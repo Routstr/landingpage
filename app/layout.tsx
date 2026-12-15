@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import localFont from "next/font/local";
+import { ReviewSession } from "@/context/ReviewSession";
 import { PricingProvider } from "./contexts/PricingContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 
@@ -110,7 +111,9 @@ export default function RootLayout({
         className="antialiased min-h-screen bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground"
       >
         <ThemeProvider>
-          <PricingProvider>{children}</PricingProvider>
+          <PricingProvider>
+            <ReviewSession>{children}</ReviewSession>
+          </PricingProvider>
         </ThemeProvider>
       </body>
     </html>

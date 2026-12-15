@@ -10,7 +10,8 @@ export type Input =
   | { tap: Point }
   | { choice: number | null }
   | { pluck: true }
-  | { tracking: boolean };
+  | { tracking: boolean }
+  | { skipOpening: true };
 
 export type Init = { view: View; band: boolean; warm: boolean };
 export type Output = "ready" | "lost" | Point[];
@@ -48,6 +49,9 @@ export function render(
           ready = true;
           report("ready");
         }
+      } else if ("skipOpening" in event) {
+        light.skipOpening();
+        report("ready");
       } else if ("view" in event) {
         const v = event.view;
         light.resize(v.width, v.height, v.dpr, poses(v, band));
