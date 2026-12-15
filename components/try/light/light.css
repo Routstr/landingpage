@@ -9,8 +9,8 @@
 .lt {
   --ground: var(--background);
   --ink: var(--foreground);
-  --dim: color-mix(in srgb, var(--foreground) 60%, transparent);
-  --faint: color-mix(in srgb, var(--foreground) 36%, transparent);
+  --dim: color-mix(in srgb, var(--foreground) 65%, var(--ground));
+  --faint: color-mix(in srgb, var(--foreground) 65%, var(--ground));
   --hair: color-mix(in srgb, var(--foreground) 12%, transparent);
   --gold: var(--brand);
   /* the ink at its strongest, for a button under the pointer, and how deep a shadow falls */
@@ -21,6 +21,7 @@
   --mono: var(--font-geist-mono), ui-monospace, Menlo, monospace;
   --out: cubic-bezier(0.16, 1, 0.3, 1);
   position: relative;
+  overflow-x: clip;
   background: var(--ground);
   color: var(--dim);
   font-family: var(--sans);
@@ -50,6 +51,7 @@
 :root:has(.lt) body {
   background: var(--background);
 }
+.lt::before,
 .lt-light {
   position: fixed;
   inset: 0;
@@ -58,28 +60,45 @@
   opacity: 0;
   transition: opacity 900ms ease;
 }
-.lt[data-ready] .lt-light {
+/* A frame from this same spindle covers a slow start or an unavailable GPU.
+   Keep it in the first screen so it never sits under the following scenes. */
+.lt::before {
+  content: "";
+  position: absolute;
+  height: 100svh;
+  pointer-events: none;
+  background: url("/spindle.webp") center / 100% 100% no-repeat;
   opacity: 1;
+  transition: opacity 400ms ease;
 }
+@media (orientation: portrait) {
+  .lt::before { background-image: url("/spindle-tablet.webp"); }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  .lt::before { background-image: url("/spindle-phone.webp"); }
+}
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  .lt:not([data-ready])::before { animation: lt-wait 320ms ease 650ms backwards; }
+  @keyframes lt-wait { from { opacity: 0; } }
+}
+.lt[data-ready=""]::before { opacity: 0; }
+.lt[data-ready=""] .lt-light { opacity: 1; }
+.lt[data-warm] .lt-light { transition-duration: 400ms; }
 /* On paper the light is drawn as ink. It is dimmed before it is turned over, so that where the
    fibres lie thickest they stay a soft blue-grey and never a black mass, and its colour is raised
    after, so that the gold threads still read as gold. */
+:root:not(.dark) .lt::before,
 :root:not(.dark) .lt-light {
   filter: brightness(0.7) invert(1) hue-rotate(180deg) saturate(1.8);
   mix-blend-mode: multiply;
 }
 /* where the light stands above the words it is smaller and its fibres lie closer: dimmed further */
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  :root:not(.dark) .lt::before,
   :root:not(.dark) .lt-light {
     filter: brightness(0.5) invert(1) hue-rotate(180deg) saturate(2.2);
   }
 }
-.lt[data-ready="flat"] .lt-light {
-  background:
-    radial-gradient(60% 50% at 72% 42%, rgba(150, 175, 255, 0.2), transparent 70%),
-    radial-gradient(30% 24% at 60% 46%, rgba(242, 178, 92, 0.14), transparent 70%);
-}
-
 /* the bar and the foot are the site's own; here they only learn to stay out of the film's way */
 .lt[data-film] .hd:not([data-open]) .hd-bar {
   background: none;
@@ -142,7 +161,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 22px;
+  height: 24px;
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.14em;
@@ -162,7 +181,7 @@
 }
 /* the names come out when you reach for the rail; they do not sit on the light all the time */
 .lt-rail:is(:hover, :focus-within) span {
-  opacity: 0.55;
+  opacity: 1;
   translate: 0 0;
 }
 .lt-rail button:is(:hover, :focus-visible) span,
@@ -290,11 +309,11 @@
   letter-spacing: -0.046em;
 }
 .lt h1 {
-  font-size: clamp(3.1rem, 8.3vw, 8.6rem);
+  font-size: clamp(min(3.1rem, 13vw), 8.3vw, 8.6rem);
   line-height: 0.92;
 }
 .lt h2 {
-  font-size: clamp(2.6rem, 5.9vw, 5.9rem);
+  font-size: clamp(min(2.6rem, 10vw), 5.9vw, 5.9rem);
   line-height: 0.95;
 }
 .lt h2 b {
@@ -321,7 +340,7 @@
   white-space: nowrap;
   transform: translateY(118%);
   transition: transform 1300ms var(--out);
-  transition-delay: calc(var(--i) * 90ms + var(--wait, 0ms));
+  transition-delay: calc(var(--i) * 90ms);
 }
 .lt [data-in] .ln > span {
   transform: none;
@@ -375,10 +394,10 @@
   opacity: 0;
   transform: translateY(14px);
   transition: opacity 1000ms ease, transform 1200ms var(--out);
-  transition-delay: calc(260ms + var(--wait, 0ms));
+  transition-delay: 260ms;
 }
 .lt-label {
-  transition-delay: var(--wait, 0ms);
+  transition-delay: 0ms;
 }
 .lt-cta,
 .lt-in > .lt-link,
@@ -386,19 +405,30 @@
 .lt-rows,
 .lt-voice,
 .lt-repos {
-  transition-delay: calc(380ms + var(--wait, 0ms));
+  transition-delay: 380ms;
 }
 .lt-facts,
 .lt-tools {
-  transition-delay: calc(500ms + var(--wait, 0ms));
+  transition-delay: 500ms;
 }
 .lt [data-in] :is(.lt-label, .lt-lede, .lt-cta, .lt-link, .lt-facts, .lt-code, .lt-tools, .lt-rows, .lt-voice, .lt-repos) {
   opacity: 1;
   transform: none;
 }
-/* the light comes first: the words wait until the cable has crossed the page and begun to open */
-.lt-hero {
-  --wait: 1400ms;
+/* Start the same reveal on first paint, independent of the WebGL startup. */
+@starting-style {
+  .lt .lt-hero[data-in] .ln > span {
+    transform: translateY(118%);
+  }
+  .lt .lt-hero[data-in] :is(.lt-lede, .lt-cta, .lt-facts) {
+    opacity: 0.65;
+    transform: translateY(14px);
+  }
+}
+@media (min-width: 900px) and (min-height: 700px) and (min-aspect-ratio: 11/10) and (prefers-reduced-motion: no-preference) {
+  .lt:not([data-ready]) .lt-hero {
+    padding-block: 92px 44px;
+  }
 }
 
 .lt-cta {
@@ -949,7 +979,34 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* Keep the spindle above the heading on short phones. */
+@media (max-aspect-ratio: 1/1) and (max-height: 780px) {
+  .lt-hero {
+    padding-top: 43svh;
+    padding-bottom: 4svh;
+  }
+  .lt-hero .lt-facts { margin-top: 20px; }
+  .lt-hero .lt-lede { margin-top: 16px; }
+  .lt-hero .lt-cta { margin-top: 18px; }
+}
+@media (max-width: 360px) {
+  .lt-hero .lt-cta { column-gap: 14px; }
+  .lt-hero .lt-btn { gap: 8px; padding-left: 18px; }
+  .lt-hero .lt-facts { column-gap: 8px; font-size: 11px; }
+  .lt-hero .lt-facts li + li::before { margin-right: 8px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .lt-hero { min-height: 100svh; padding-block: 80px 24px; justify-content: center; }
+  .lt-hero h1 { font-size: 7.7vw; }
+  .lt-hero .lt-lede { max-width: 58vw; font-size: 15px; margin-top: 12px; }
+  .lt-hero .lt-cta { margin-top: 14px; }
+  .lt-hero .lt-facts { margin-top: 18px; }
+}
+
+@media (scripting: none) {
+  .lt-rail, .lt-ticks, .lt-code-bar { display: none; }
+}
+@media (prefers-reduced-motion: reduce), (scripting: none) {
   .lt .ln > span,
   .lt-voice,
   .lt-label,

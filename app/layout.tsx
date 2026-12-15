@@ -1,10 +1,33 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { NostrProvider } from "@/context/NostrContext";
+import localFont from "next/font/local";
+import { ReviewSession } from "@/context/ReviewSession";
 import { PricingProvider } from "./contexts/PricingContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { GeistSans } from "geist/font/sans";
-import { GeistMono } from "geist/font/mono";
+
+const mono = localFont({
+  src: "./fonts/GeistMonoLatin.woff2",
+  variable: "--font-geist-mono",
+  weight: "100 900",
+  preload: false,
+  adjustFontFallback: false,
+});
+
+const latin = localFont({
+  src: "./fonts/GeistLatin.woff2",
+  variable: "--geist-latin",
+  weight: "100 900",
+  adjustFontFallback: false,
+});
+
+// Load the full face on demand for names outside the Latin subset.
+const extended = localFont({
+  src: "../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
+  variable: "--geist-extended",
+  weight: "100 900",
+  preload: false,
+  declarations: [{ prop: "unicode-range", value: "U+0100-1FFF, U+2070-FFFF" }],
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://routstr.com"),
@@ -65,6 +88,10 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+// Match ThemeProvider before the first paint, including in private browsing.
+const themeScript = `(()=>{let theme;try{theme=localStorage.getItem("routstr-theme")}catch{}
+document.documentElement.classList.toggle("dark",theme==="dark"||(theme!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches))})()`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -73,17 +100,20 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${GeistSans.variable} ${GeistMono.variable}`}
+      className={`dark ${latin.variable} ${extended.variable} ${mono.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body
         suppressHydrationWarning
         className="antialiased min-h-screen bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground"
       >
         <ThemeProvider>
-          <NostrProvider>
-            <PricingProvider>{children}</PricingProvider>
-          </NostrProvider>
+          <PricingProvider>
+            <ReviewSession>{children}</ReviewSession>
+          </PricingProvider>
         </ThemeProvider>
       </body>
     </html>

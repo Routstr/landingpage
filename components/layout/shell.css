@@ -1,12 +1,12 @@
 /* The bar at the top and the foot of every page. Almost nothing: the name, a
    few words, one pill. They draw with the page tokens, so they follow the
-   light and dark themes; the home page pins them to dark. */
+   light and dark themes. */
 
 .hd,
 .ft {
   --ink: var(--foreground);
-  --dim: color-mix(in srgb, var(--foreground) 62%, transparent);
-  --faint: color-mix(in srgb, var(--foreground) 40%, transparent);
+  --dim: color-mix(in srgb, var(--foreground) 75%, var(--background));
+  --faint: color-mix(in srgb, var(--foreground) 64%, var(--background));
   --hair: color-mix(in srgb, var(--foreground) 12%, transparent);
   --gold: var(--brand);
   --pad: clamp(20px, 5.4vw, 88px);
@@ -16,7 +16,7 @@
 }
 .hd :focus-visible,
 .ft :focus-visible {
-  outline: 1.5px solid var(--gold);
+  outline: 2px solid var(--gold);
   outline-offset: 4px;
   border-radius: 4px;
 }
@@ -54,7 +54,7 @@
   transition: opacity 400ms;
 }
 .hd:is([data-scrolled], [data-open]) .hd-bar {
-  background: color-mix(in srgb, var(--background) 66%, transparent);
+  background: color-mix(in srgb, var(--background) 91%, transparent);
   backdrop-filter: blur(18px) saturate(1.4);
 }
 .hd:is([data-scrolled], [data-open]) .hd-bar::after {
@@ -153,6 +153,7 @@
   align-items: center;
   gap: 8px;
   height: 36px;
+  white-space: nowrap;
   margin-left: auto;
   padding: 0 14px 0 16px;
   border-radius: 999px;
@@ -183,10 +184,11 @@
   max-height: calc(100svh - 68px);
   padding: 10px var(--pad) 22px;
   overflow-y: auto;
-  background: color-mix(in srgb, var(--background) 88%, transparent);
+  background: color-mix(in srgb, var(--background) 96%, transparent);
   backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: inset 0 -1px 0 var(--hair);
-  animation: hd-drop 420ms var(--out);
+  overscroll-behavior: contain;
+  animation: hd-drop 180ms var(--out);
 }
 @keyframes hd-drop {
   from {
@@ -227,7 +229,7 @@
   display: contents;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 960px) {
   .hd-nav,
   .hd-quiet,
   .hd-theme {
@@ -243,7 +245,7 @@
   .hd-panel {
     top: 62px;
     right: auto;
-    left: var(--more, 380px);
+    left: min(var(--more, 380px), 100vw - 395px);
     width: 380px;
     padding: 6px 18px;
     border-radius: 14px;
@@ -310,6 +312,11 @@
   mask-image: linear-gradient(to bottom, #000 22%, transparent 94%), linear-gradient(to right, rgb(0 0 0 / 0.2), #000 50%);
   mask-composite: intersect;
 }
+.bd canvas, .lt-light canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .bd[data-ready] {
   opacity: 1;
 }
@@ -330,5 +337,19 @@
   .bd[data-ready],
   :root:not(.dark) .bd[data-ready] {
     opacity: 0.5;
+  }
+}
+
+.hd-panel :focus-visible { outline-offset: -2px; }
+.hd-panel [aria-current="page"] { color: var(--gold); }
+@media (max-width: 370px) {
+  .hd-bar { gap: 8px; }
+  .hd-pill { font-size: 14px; padding-inline: 12px; }
+  .hd-panel a span { display: none; }
+}
+
+@media (scripting: none) {
+  .hd button {
+    display: none !important;
   }
 }

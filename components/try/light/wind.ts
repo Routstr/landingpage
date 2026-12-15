@@ -32,13 +32,17 @@ const woven = new Map<string, Word>();
 /** Room left around a word's box for letters that reach out of it. */
 const edgeOf = (size: number) => Math.ceil(size * 0.25);
 
+const density = () => Math.min(2, window.devicePixelRatio || 1);
+const spacing = (size: number) => Math.max(1.25, size / 46);
+
 /** Take a word apart: draw it as the page has it (each letter where the page puts it, so spacing
     and kerning are the page's own), then cut every row of it, `gap` apart, into the strokes it
     crosses. */
-function weave(word: HTMLElement, gap: number, dense: number): Word | null {
+function weave(word: HTMLElement): Word | null {
   const style = getComputedStyle(word);
   const text = word.textContent ?? "";
   const box = word.getBoundingClientRect();
+  const dense = density();
   const key = [text, style.fontWeight, style.fontSize, style.fontFamily, Math.round(box.width), dense].join(" ");
   const kept = woven.get(key);
   if (kept) return kept;
@@ -46,15 +50,14 @@ function weave(word: HTMLElement, gap: number, dense: number): Word | null {
   const letters = word.firstChild;
   const face = document.createElement("canvas");
   const pen = face.getContext("2d", { willReadFrequently: true });
-  if (!letters || !pen || box.width === 0) return null;
-  // an empty inline block stands on the baseline of the line it is put in
-  const foot = document.createElement("i");
-  foot.style.cssText = "display:inline-block;width:0;height:0";
-  word.append(foot);
+  // A zero-size inline block in the word marks its baseline. Reading it in place
+  // avoids forcing layout twice per word just as the animation starts.
+  const foot = word.lastElementChild;
+  if (!letters || !foot || !pen || box.width === 0) return null;
   const base = foot.getBoundingClientRect().bottom - box.top;
-  foot.remove();
-
-  const edge = edgeOf(parseFloat(style.fontSize));
+  const size = parseFloat(style.fontSize);
+  const gap = spacing(size);
+  const edge = edgeOf(size);
   face.width = Math.ceil((box.width + edge * 2) * dense);
   face.height = Math.ceil((box.height + edge * 2) * dense);
   pen.scale(dense, dense);
@@ -98,6 +101,20 @@ function weave(word: HTMLElement, gap: number, dense: number): Word | null {
   return made;
 }
 
+/** Prepare one word per idle period. The animation can always build a missing
+    word on demand, including after a resize or when idle callbacks are unavailable. */
+export function prepareWords(row: HTMLElement) {
+  if (!window.requestIdleCallback) return;
+  let index = 0;
+  const next = () => {
+    if (document.hidden || !row.isConnected) return;
+    weave(row.children[index++] as HTMLElement);
+    if (index < row.childElementCount) idle = requestIdleCallback(next);
+  };
+  let idle = requestIdleCallback(next);
+  return () => cancelIdleCallback(idle);
+}
+
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const paths = (count: number) => Array.from({ length: count }, () => new Path2D());
 
@@ -120,10 +137,10 @@ export function blow(
   const plate = document.createElement("canvas");
   const press = plate.getContext("2d");
   const size = parseFloat(getComputedStyle(from).fontSize);
-  const gap = Math.max(1.25, size / 46);
-  const dense = Math.min(2, window.devicePixelRatio || 1);
-  const leaving = weave(from, gap, dense);
-  const coming = weave(to, gap, dense);
+  const gap = spacing(size);
+  const dense = density();
+  const leaving = weave(from);
+  const coming = weave(to);
   if (!draw || !press || !host || !leaving || !coming) {
     landed();
     return () => {};

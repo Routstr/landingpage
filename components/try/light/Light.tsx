@@ -6,42 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import { NostrMark, XMark } from "@/components/icons/platformIcons";
-import { Fibres, reach, type Pose } from "@/components/try/light/fibres";
-import { blow } from "@/components/try/light/wind";
+import { mountLight } from "./surface";
+import { blow, prepareWords } from "@/components/try/light/wind";
 import "./light.css";
 
 const CHAT = "https://chat.routstr.com";
 const GUIDE = "https://docs.routstr.com/provider/quickstart/";
 const GITHUB = "https://github.com/Routstr";
-
-/* One pose of the light for each scene, in page order. On a wide screen it
-   stands beside the words; on a narrow one it stands above them. */
-const still = { chosen: 0, blur: 1, mark: 0 };
-const WIDE: Pose[] = [
-  { ...still, form: 0, x: 2.6, y: 0.1, yaw: -0.42, pitch: 0.2, roll: -0.34, scale: 1.05, gain: 1, pulse: 0.8 },
-  { ...still, form: 1, x: 2.2, y: -0.7, yaw: -0.62, pitch: 0.86, roll: 0.05, scale: 0.9, gain: 0.9, pulse: 0.2, chosen: 1, blur: 0.7 },
-  { ...still, form: 2, x: 0, y: -1.42, yaw: 0, pitch: 0.12, roll: 0.05, scale: 1, gain: 0.55, pulse: 2.6 },
-  { ...still, form: 3, x: -1.98, y: -0.05, yaw: 0.2, pitch: 1.0, roll: 0.3, scale: 0.98, gain: 0.4, pulse: 1.3 },
-  { ...still, form: 4, x: 1.36, y: 0, yaw: 0, pitch: 0.2, roll: 0, scale: 1.0, gain: 0.38, pulse: 1.5 },
-  { ...still, form: 7, x: 1.5, y: -0.1, yaw: -0.5, pitch: 0.16, roll: 0.42, scale: 0.9, gain: 0.5, pulse: 1.6, blur: 0.3 },
-  { ...still, form: 7, x: 0, y: -1.0, yaw: 0, pitch: 0.1, roll: 0.02, scale: 1, gain: 0.5, pulse: 1.2, blur: 0.2 },
-  { ...still, form: 5, x: 0, y: -1.45, yaw: 0, pitch: 0.08, roll: 0, scale: 1, gain: 0.7, pulse: 1.1, chosen: 0.6, blur: 0.5 },
-  { ...still, form: 6, x: 0, y: 0.52, yaw: 0, pitch: 0, roll: 0, scale: 0.98, gain: 2.3, pulse: 1.2, blur: 0, mark: 1 },
-];
-const NARROW: Pose[] = [
-  { ...still, form: 0, x: 0.12, y: 0.98, yaw: -0.5, pitch: 0.2, roll: -0.5, scale: 0.6, gain: 1, pulse: 0.8 },
-  { ...still, form: 1, x: 0.2, y: 0.8, yaw: -0.62, pitch: 0.86, roll: 0.05, scale: 0.5, gain: 0.9, pulse: 0.2, chosen: 1, blur: 0.7 },
-  { ...still, form: 2, x: 0, y: 0.95, yaw: 0, pitch: 0.12, roll: 0.3, scale: 0.6, gain: 0.55, pulse: 2.6 },
-  { ...still, form: 3, x: 0, y: 1.25, yaw: 0.2, pitch: 1.0, roll: 0.3, scale: 0.44, gain: 0.22, pulse: 1.3 },
-  { ...still, form: 4, x: 0, y: 1.02, yaw: 0, pitch: 0.2, roll: 0, scale: 0.5, gain: 0.38, pulse: 1.5 },
-  { ...still, form: 7, x: 0, y: 1.0, yaw: -0.3, pitch: 0.16, roll: 0.3, scale: 0.6, gain: 0.5, pulse: 1.6, blur: 0.3 },
-  { ...still, form: 7, x: 0, y: 1.02, yaw: 0, pitch: 0.1, roll: 0.08, scale: 0.62, gain: 0.5, pulse: 1.2, blur: 0.2 },
-  { ...still, form: 5, x: 0, y: -1.45, yaw: 0, pitch: 0.1, roll: 0, scale: 0.8, gain: 0.55, pulse: 1.1, chosen: 0.6, blur: 0.5 },
-  { ...still, form: 6, x: 0, y: 0.1, yaw: 0, pitch: 0, roll: 0, scale: 0.6, gain: 2.1, pulse: 1.4, blur: 0, mark: 1 },
-];
-/* How the page opens: one cable of light crosses it, then lets go into the first shape. */
-const OPENING_WIDE: Pose = { ...still, form: 2, x: 0.4, y: 0.1, yaw: 0, pitch: 0.1, roll: -0.16, scale: 1, gain: 0.34, pulse: 4 };
-const OPENING_NARROW: Pose = { ...still, form: 2, x: 0, y: 1.0, yaw: 0, pitch: 0.1, roll: -0.3, scale: 0.6, gain: 0.5, pulse: 4 };
 
 const scenes = ["Start", "Route", "Pay", "Build", "Earn", "Social", "Voices", "Open", "Routstr"];
 
@@ -211,28 +182,49 @@ const TURN_MS = 5000;
     stands is drawn as threads into a point where the light gathers its fibres (`ends`, in pixels
     of the screen), and the next is spun out of it (wind.ts). While the threads are on their way no
     word stands in the page. */
-function Headline({ live, ends }: { live: boolean; ends: () => [number, number][] }) {
+function Headline({ live, light }: { live: boolean; light: React.RefObject<ReturnType<typeof mountLight> | null> }) {
   const [at, setAt] = useState(0);
   const word = useRef(0);
   const words = useRef<HTMLElement>(null);
   const air = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!live || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const row = words.current;
+    if (!row) return;
+    let cancelPrep: (() => void) | undefined;
+    const warmup = window.setTimeout(() => {
+      if (document.fonts.status === "loaded") cancelPrep = prepareWords(row);
+    }, TURN_MS / 2);
+    const ends = () => light.current?.ends ?? [];
+    const trackEnds = (tracking: boolean) => light.current?.send({ tracking });
     let still = () => {};
+    let track = 0;
+    const prepare = () => {
+      track = window.setTimeout(() => trackEnds(true), TURN_MS - 160);
+    };
+    prepare();
     const timer = window.setInterval(() => {
+      prepare();
       if (document.hidden || !words.current || !air.current) return;
       const next = (word.current + 1) % turns.length;
       const spans = words.current.children;
       still();
-      still = blow(air.current, spans[word.current] as HTMLElement, spans[next] as HTMLElement, ends, () => setAt(next));
-      word.current = next;
       setAt(-1);
+      still = blow(air.current, spans[word.current] as HTMLElement, spans[next] as HTMLElement, ends, () => {
+        trackEnds(false);
+        setAt(next);
+      });
+      word.current = next;
     }, TURN_MS);
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(warmup);
+      cancelPrep?.();
+      window.clearTimeout(track);
+      trackEnds(false);
       still();
     };
-  }, [live, ends]);
+  }, [live, light]);
   return (
     <h1 aria-label="AI is now permissionless, decentralized, private.">
       <Ln>AI is now</Ln>{" "}
@@ -240,7 +232,7 @@ function Headline({ live, ends }: { live: boolean; ends: () => [number, number][
         <b className="lt-turn" aria-hidden="true" ref={words}>
           {turns.map((word, i) => (
             <span key={word} data-on={i === at || undefined}>
-              {word}
+              {word}<i className="inline-block" />
             </span>
           ))}
         </b>
@@ -260,35 +252,57 @@ function Arrow() {
 
 function Code() {
   const [open, setOpen] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState("Copy");
   const snippet = snippets[open];
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(snippet.lines.map((line) => line[1]).join("\n"));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      setStatus("Copied");
     } catch {
-      // clipboard blocked: the text is still selectable
+      setStatus("Select text");
     }
+    window.setTimeout(() => setStatus("Copy"), 2000);
   };
   return (
     <div className="lt-code">
       <div className="lt-code-bar">
         <div role="tablist" aria-label="Example">
           {snippets.map((item, i) => (
-            <button key={item.tab} type="button" role="tab" aria-selected={i === open} onClick={() => setOpen(i)}>
+            <button
+              key={item.tab}
+              type="button"
+              role="tab"
+              id={`example-${i}`}
+              aria-selected={i === open}
+              aria-controls={`snippet-${i}`}
+              tabIndex={i === open ? 0 : -1}
+              onClick={() => setOpen(i)}
+              onKeyDown={(event) => {
+                const next = {
+                  ArrowRight: (i + 1) % snippets.length,
+                  ArrowLeft: (i + snippets.length - 1) % snippets.length,
+                  Home: 0,
+                  End: snippets.length - 1,
+                }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                setOpen(next);
+                document.getElementById(`example-${next}`)?.focus();
+              }}
+            >
               {item.tab}
             </button>
           ))}
         </div>
-        <button type="button" className="lt-copy" onClick={copy}>
-          {copied ? "Copied" : "Copy"}
+        <button type="button" className="lt-copy" onClick={copy} aria-live="polite">
+          {status}
         </button>
       </div>
       {/* every example lies in the same place, so the panel is as tall as the tallest and nothing moves on a switch */}
       <div className="lt-code-body">
         {snippets.map((item, n) => (
-          <pre key={item.tab} data-on={n === open || undefined} aria-hidden={n !== open || undefined}>
+          <pre key={item.tab} role="tabpanel" id={`snippet-${n}`} tabIndex={n === open ? 0 : -1}
+            aria-labelledby={`example-${n}`} data-on={n === open || undefined} aria-hidden={n !== open || undefined}>
             {item.lines.map(([prompt, text, note], i) => (
               <span key={i} style={{ ["--i" as string]: i }}>
                 {prompt && <i>{prompt} </i>}
@@ -312,11 +326,8 @@ const DRIFT = 32;
 function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const belt = useRef<HTMLUListElement>(null);
-  const on = useRef(live);
+  const offset = useRef(0);
   const [seen, setSeen] = useState(0);
-  useEffect(() => {
-    on.current = live;
-  }, [live]);
 
   useEffect(() => {
     const win = frame.current;
@@ -327,7 +338,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     const items = Array.from(row.children) as HTMLElement[];
     // the posts are laid twice, end to end: one lap is the way from a post to its twin
     const lap = () => items[items.length / 2].offsetLeft - items[0].offsetLeft;
-    let at = 0;
+    let at = offset.current;
     let speed = 0;
     let over = false;
     let pull: { from: number; at: number; moved: boolean; last: number; when: number; pace: number } | null = null;
@@ -336,7 +347,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     let tick = 0;
 
     const step = (now: number) => {
-      tick = requestAnimationFrame(step);
+      if (live && !swiped.matches && !calm.matches) tick = requestAnimationFrame(step);
       const dt = Math.min(0.05, (now - then) / 1000);
       then = now;
       if (swiped.matches) {
@@ -344,14 +355,19 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
         return;
       }
       // it eases to a rest and back to its pace, never stops or starts dead
-      const want = on.current && !over && !pull && !calm.matches ? DRIFT : 0;
+      const want = live && !over && !pull && !calm.matches ? DRIFT : 0;
       speed += (want - speed) * (1 - Math.exp(-dt * 3));
       if (!pull) at += speed * dt;
       const round = lap();
       if (round > 0) at = ((at % round) + round) % round;
       row.style.transform = `translate3d(${(-at).toFixed(2)}px, 0, 0)`;
     };
-    tick = requestAnimationFrame(step);
+    const refresh = () => {
+      cancelAnimationFrame(tick);
+      tick = requestAnimationFrame(step);
+    };
+    swiped.addEventListener("change", refresh);
+    refresh();
 
     const onEnter = (event: PointerEvent) => {
       if (event.pointerType === "mouse") over = true;
@@ -368,6 +384,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
       if (!pull.moved) win.setPointerCapture(event.pointerId);
       pull.moved = true;
       at = pull.at - by;
+      if (!live) refresh();
       // how fast the hand is going, to carry on from when it lets go
       const span = Math.max(1, event.timeStamp - pull.when);
       pull.pace = pull.pace * 0.6 + ((pull.last - event.clientX) / span) * 1000 * 0.4;
@@ -391,7 +408,11 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     const onFocus = (event: FocusEvent) => {
       const item = (event.target as HTMLElement).closest("li");
       over = true;
-      if (item && !swiped.matches) at = item.offsetLeft - items[0].offsetLeft;
+      if (item && !swiped.matches) {
+        win.scrollLeft = 0;
+        at = item.offsetLeft - items[0].offsetLeft;
+        refresh();
+      }
     };
     // swiped by hand on a phone: which post leads
     const onScroll = () => {
@@ -410,7 +431,9 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
     win.addEventListener("focusout", onLeave);
     win.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      offset.current = at;
       cancelAnimationFrame(tick);
+      swiped.removeEventListener("change", refresh);
       win.removeEventListener("pointerenter", onEnter);
       win.removeEventListener("pointerleave", onLeave);
       win.removeEventListener("pointerdown", onDown);
@@ -422,7 +445,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
       win.removeEventListener("focusout", onLeave);
       win.removeEventListener("scroll", onScroll);
     };
-  }, [onPull]);
+  }, [onPull, live]);
 
   return (
     <div className="lt-voice">
@@ -436,7 +459,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
                   {voice.on === "x" ? <XMark className="lt-on" /> : <NostrMark className="lt-on lt-on-nostr" />}
                   <blockquote data-loud={voice.text.length < 40 || undefined}>{voice.text}</blockquote>
                   <footer>
-                    <Image src={`/voices/${voice.face}.webp`} alt="" width={28} height={28} loading="eager" draggable={false} />
+                    <Image src={`/voices/${voice.face}.webp`} alt="" width={28} height={28} loading="lazy" draggable={false} />
                     <b>{voice.name}</b>
                     {voice.handle && <span>{voice.handle}</span>}
                     <Arrow />
@@ -458,7 +481,7 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
               const items = belt.current?.children;
               if (!items || !frame.current) return;
               const left = (items[i] as HTMLElement).offsetLeft - (items[0] as HTMLElement).offsetLeft;
-              frame.current.scrollTo({ left, behavior: "smooth" });
+              frame.current.scrollTo({ left, behavior: live ? "smooth" : "instant" });
             }}
           >
             <i />
@@ -470,52 +493,23 @@ function Voices({ onPull, live }: { onPull: () => void; live: boolean }) {
 }
 
 export function Light() {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const film = useRef<HTMLElement>(null);
-  const engine = useRef<Fibres | null>(null);
+  const engine = useRef<ReturnType<typeof mountLight> | null>(null);
   const [at, setAt] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [reduced, setReduced] = useState(false);
+  const playing = !paused && !reduced;
   const jump = useRef<(i: number) => void>(() => {});
-  const pluck = useCallback(() => engine.current?.pluck(), []);
-  /* the spindle's fibres all leave one point and meet again in another: the two ends of its length */
-  const ends = useCallback(() => {
-    const one = engine.current?.spot(-1.85, 0, 0);
-    const other = engine.current?.spot(1.85, 0, 0);
-    return one && other ? [one, other] : [];
-  }, []);
+  const pluck = useCallback(() => engine.current?.send({ pluck: true }), []);
   useEffect(() => {
     const host = root.current;
     const reel = film.current;
     if (!canvas.current || !host || !reel) return;
     const parts = Array.from(host.querySelectorAll<HTMLElement>("[data-part]"));
     const column = host.querySelector<HTMLElement>(".lt-build .lt-in");
-    let shown = 0;
-    /* The ring stands left of the Build column. On a tighter screen it steps
-       back and shrinks, so it never sits under the words. */
-    let columnAt = 0.45;
-    let wide = { key: "", opening: OPENING_WIDE, list: WIDE };
-    const light = new Fibres(
-      canvas.current,
-      (width, height) => {
-        if (width <= 760 || width < height) return { opening: OPENING_NARROW, list: NARROW };
-        const key = `${width}/${height}/${columnAt.toFixed(3)}`;
-        if (wide.key !== key) {
-          const half = reach(width / height);
-          const edge = (columnAt * 2 - 1) * half - 0.12;
-          const size = Math.min(0.98, Math.max(0.6, (edge + half) / 2.2));
-          const list = WIDE.map((pose) => (pose.form === 3 ? { ...pose, scale: size, x: edge - 1.5 * size } : pose));
-          wide = { key, opening: OPENING_WIDE, list };
-        }
-        return wide;
-      },
-      (stage) => {
-        const now = Math.round(stage);
-        if (now !== shown) {
-          shown = now;
-          setAt(now);
-        }
-      }
-    );
+    const light = mountLight(canvas.current, host, column);
     engine.current = light;
 
     /* On a screen with room, the page plays like a film: the scenes are
@@ -523,8 +517,18 @@ export function Light() {
     const wants = window.matchMedia(
       "(min-width: 900px) and (min-height: 700px) and (min-aspect-ratio: 11/10) and (prefers-reduced-motion: no-preference)"
     );
-    const stacked = window.matchMedia("(max-width: 760px), (max-aspect-ratio: 1/1)");
+    const stacked = window.matchMedia("(max-width: 760px) and (min-height: 541px), (max-aspect-ratio: 1/1)");
     let pinned = false;
+    let start = 0;
+    let run = 0;
+    let shown = 0;
+    const followLight = (stage: number, lift: number) => {
+      if (Math.round(stage) !== shown) {
+        shown = Math.round(stage);
+        setAt(shown);
+      }
+      light.send({ stage, lift });
+    };
     let centres: number[] = [];
     let boxes: number[][] = [];
     const last = parts.length - 1;
@@ -548,12 +552,11 @@ export function Light() {
         rest = window.setTimeout(() => delete rail.dataset.awake, 1400);
       }
       if (pinned) {
-        const run = reel.offsetHeight - window.innerHeight;
-        const q = Math.min(last, Math.max(0, ((window.scrollY - reel.offsetTop) / run) * last));
-        light.target = q;
-        light.lift = 0;
+        const q = Math.min(last, Math.max(0, ((window.scrollY - start) / run) * last));
+        followLight(q, 0);
         parts.forEach((part, i) => {
           const away = q - i;
+          if (Math.abs(away) >= 0.5 && !part.hasAttribute("data-live")) return;
           const show = 1 - smooth(0.16, 0.42, Math.abs(away));
           part.style.setProperty("--show", show.toFixed(3));
           part.style.setProperty("--drift", `${(-away * 90).toFixed(1)}px`);
@@ -567,9 +570,8 @@ export function Light() {
       while (i < centres.length - 2 && y > centres[i + 1]) i++;
       const span = centres[i + 1] - centres[i] || 1;
       const along = Math.min(1, Math.max(0, (y - centres[i]) / span));
-      light.target = i + along;
       const turn = smooth(0.22, 0.78, along);
-      light.lift = carried(i) * (1 - turn) + carried(i + 1) * turn;
+      followLight(i + along, carried(i) * (1 - turn) + carried(i + 1) * turn);
     };
     const measure = () => {
       pinned = wants.matches;
@@ -583,30 +585,27 @@ export function Light() {
       }
       centres = parts.map((part) => part.offsetTop + part.offsetHeight / 2);
       boxes = parts.map((part) => [part.offsetTop, part.offsetHeight]);
-      if (column) columnAt = column.getBoundingClientRect().left / window.innerWidth;
+      start = reel.offsetTop;
+      run = Math.max(1, reel.offsetHeight - window.innerHeight);
+      light.resize();
       follow();
     };
     jump.current = (i) => {
       const top = pinned
-        ? reel.offsetTop + (i / last) * (reel.offsetHeight - window.innerHeight)
+        ? start + (i / last) * run
         : centres[i] - window.innerHeight / 2;
-      window.scrollTo({ top, behavior: "smooth" });
+      window.scrollTo({ top, behavior: calm.matches || light.paused ? "instant" : "smooth" });
     };
 
-    const onPointer = (event: PointerEvent) => {
-      light.point(event.clientX / window.innerWidth - 0.5, event.clientY / window.innerHeight - 0.5);
-    };
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const onClick = (event: MouseEvent) => {
-      // a press on a link or a button is for that link or button
-      if (calm.matches || (event.target as Element).closest("a, button, pre")) return;
-      light.tap(event.clientX / window.innerWidth - 0.5, event.clientY / window.innerHeight - 0.5);
+      if (calm.matches || light.paused || (event.target as Element).closest("a, button, pre")) return;
+      light.send({ tap: [event.clientX / innerWidth - 0.5, event.clientY / innerHeight - 0.5] });
     };
-    const onResize = () => {
-      light.resize();
+    const motion = () => {
+      setReduced(calm.matches);
       measure();
     };
-    const onShow = () => light.start();
 
     // where the scenes stack, each one comes in the first time it is seen
     const seen = new IntersectionObserver(
@@ -619,32 +618,37 @@ export function Light() {
     );
     parts.forEach((part) => seen.observe(part));
 
-    measure();
-    light.start();
-    // without WebGL the page keeps a still glow where the light would be
-    host.dataset.ready = light.dead ? "flat" : "";
+    motion();
+    calm.addEventListener("change", motion);
     window.addEventListener("scroll", follow, { passive: true });
-    window.addEventListener("resize", onResize);
-    window.addEventListener("pointermove", onPointer);
+    window.addEventListener("resize", measure);
     window.addEventListener("click", onClick);
-    document.addEventListener("visibilitychange", onShow);
     return () => {
       window.clearTimeout(rest);
+      calm.removeEventListener("change", motion);
       light.dispose();
+      engine.current = null;
       seen.disconnect();
       window.removeEventListener("scroll", follow);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("resize", measure);
       window.removeEventListener("click", onClick);
-      document.removeEventListener("visibilitychange", onShow);
     };
   }, []);
 
   return (
     <div className="lt" ref={root}>
-      <canvas ref={canvas} className="lt-light" aria-hidden="true" />
+      <div ref={canvas} className="lt-light" aria-hidden="true" />
 
-      <Header />
+      <Header>
+        {!reduced && (
+          <button type="button" onClick={() => {
+            engine.current?.pause(!paused);
+            setPaused(!paused);
+          }}>
+            {paused ? "Resume animation" : "Pause animation"}
+          </button>
+        )}
+      </Header>
 
       <nav className="lt-rail" aria-label="Scenes">
         {scenes.map((name, i) => (
@@ -657,15 +661,15 @@ export function Light() {
 
       <main className="lt-film" ref={film} style={{ ["--scenes" as string]: scenes.length }}>
         <div className="lt-screen">
-          <section className="lt-part lt-hero" data-part data-side="left">
+          <section className="lt-part lt-hero" data-in="" data-part data-side="left">
             <div className="lt-in">
-              <Headline live={scenes[at] === "Start"} ends={ends} />
+              <Headline live={playing && scenes[at] === "Start"} light={engine} />
               <p className="lt-lede">
                 Independent nodes sell the models. Your request takes the best path. You pay for
                 it in sats.
               </p>
               <div className="lt-cta">
-                <Link href="/routstrd" className="lt-btn">
+                <Link prefetch={false} href="/routstrd" className="lt-btn">
                   Use routstrd <Arrow />
                 </Link>
                 <a href={GUIDE} className="lt-link">
@@ -695,7 +699,7 @@ export function Light() {
                 Every node publishes its own prices. Each request goes to the best one, and moves
                 on to the next if that node is down.
               </p>
-              <Link href="/prices" className="lt-link">
+              <Link prefetch={false} href="/prices" className="lt-link">
                 See the prices
               </Link>
             </div>
@@ -733,14 +737,15 @@ export function Light() {
                 Every node speaks the OpenAI API. Change one address and your tools already work.
               </p>
               <Code />
-              <ul className="lt-tools" onPointerLeave={() => engine.current?.choose(null)}>
+              <ul className="lt-tools" onPointerLeave={() => engine.current?.send({ choice: null })}>
                 {tools.map((tool, i) => (
                   <li key={tool.name}>
                     <Link
+                      prefetch={false}
                       href={tool.href}
-                      onPointerEnter={() => engine.current?.choose(i)}
-                      onFocus={() => engine.current?.choose(i)}
-                      onBlur={() => engine.current?.choose(null)}
+                      onPointerEnter={() => engine.current?.send({ choice: i })}
+                      onFocus={() => engine.current?.send({ choice: i })}
+                      onBlur={() => engine.current?.send({ choice: null })}
                     >
                       <b>{tool.name}</b>
                       <span>{tool.line}</span>
@@ -769,7 +774,7 @@ export function Light() {
                 <a href={GUIDE} className="lt-btn">
                   Run a node <Arrow />
                 </a>
-                <Link href="/providers" className="lt-link">
+                <Link prefetch={false} href="/providers" className="lt-link">
                   See who is selling
                 </Link>
               </div>
@@ -789,7 +794,7 @@ export function Light() {
                 Nodes announce themselves on Nostr. People review them under their own names, and
                 every node signs what it sold. You see who to trust before you spend a sat.
               </p>
-              <Link href="/providers" className="lt-link">
+              <Link prefetch={false} href="/providers" className="lt-link">
                 See the nodes and their reviews
               </Link>
             </div>
@@ -798,7 +803,7 @@ export function Light() {
           <section className="lt-part lt-voices" data-part data-side="left">
             <div className="lt-in">
               <h2 className="lt-label">What people say</h2>
-              <Voices onPull={pluck} live={scenes[at] === "Voices"} />
+              <Voices onPull={pluck} live={playing && scenes[at] === "Voices"} />
             </div>
           </section>
 
@@ -825,7 +830,7 @@ export function Light() {
                 <Ln>routstr</Ln>
               </h2>
               <div className="lt-cta">
-                <Link href="/routstrd" className="lt-btn">
+                <Link prefetch={false} href="/routstrd" className="lt-btn">
                   Get the CLI <Arrow />
                 </Link>
                 <a href={GUIDE} className="lt-link">

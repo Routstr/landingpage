@@ -23,14 +23,14 @@ export default function Footer() {
   return (
     <footer className="ft">
       <div className="ft-row">
-        <Link href="/" className="hd-brand">
+        <Link prefetch={false} href="/" className="hd-brand">
           <RoutstrMark />
           routstr
         </Link>
-        <nav aria-label="Site">
+        <nav id="site-links" aria-label="Site">
           {links.map((link) =>
             link.href.startsWith("/") ? (
-              <Link key={link.href} href={link.href}>
+              <Link prefetch={false} key={link.href} href={link.href}>
                 {link.text}
               </Link>
             ) : (
