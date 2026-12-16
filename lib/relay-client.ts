@@ -1,6 +1,7 @@
 import { RelayPool } from "applesauce-relay";
 import { Subscription } from "rxjs";
-import { matchFilter, verifyEvent, type Event, type Filter } from "nostr-tools";
+import { matchFilter, type Event, type Filter } from "nostr-tools";
+import { verifySignedEvent } from "./verified-event.ts";
 
 export type RelayFetchState = "connecting" | "connected" | "received" | "no-events" | "timeout" | "failed";
 type Callbacks = {
@@ -83,7 +84,7 @@ export class RelayClient {
             const event = message.event as Event;
             // Raw Applesauce req streams do not validate signatures or deduplicate.
             // Validate before counting, caching or forwarding, and enforce the requested filter.
-            try { if (!verifyEvent(event) || !matchFilter(filter, event)) return; } catch { return; }
+            try { if (!verifySignedEvent(event) || !matchFilter(filter, event)) return; } catch { return; }
             count++;
             callbacks.receivedEvent?.({ url }, event.id);
             if (!seen.has(event.id)) {

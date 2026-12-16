@@ -102,3 +102,20 @@ test('synthetic OPEN is not a connection; socket status cannot overwrite complet
   assert.deepEqual(states, completed);
   assert.equal(connected$.observers.length, 0);
 });
+
+test('a repeated relay receipt must still match all signed fields and the active filter', () => {
+  const { pool, emit } = transport();
+  const client = new RelayClient(pool);
+  const event = signed();
+  const receipts = [];
+  const receivedEvent = ({url}) => receipts.push(url);
+  client.subscribeMany(['a'], { kinds: [1] }, { receivedEvent });
+  client.subscribeMany(['b'], { kinds: [2] }, { receivedEvent });
+  emit(0, 'EVENT', { event });
+  emit(0, 'EVENT', { event: { ...event, content: 'changed' } });
+  emit(0, 'EVENT', { event: { ...event, sig: '0'.repeat(128) } });
+  emit(0, 'EVENT', { event: JSON.parse(JSON.stringify(event)) });
+  emit(1, 'EVENT', { event });
+  client.close(['a','b']);
+  assert.deepEqual(receipts, ['a', 'a']);
+});

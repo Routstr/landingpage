@@ -1,4 +1,5 @@
-import { verifyEvent, type Event } from "nostr-tools";
+import type { Event } from "nostr-tools";
+import { verifySignedEvent } from "./verified-event.ts";
 import type { ModelUsageMixMetric } from "../components/stats/top-models-usage-chart";
 import { shouldHideProvider } from "./staging-filter.ts";
 
@@ -334,7 +335,7 @@ export async function parseStatsEvent(value: unknown, now = Date.now()): Promise
   if (event.tags.some((tag) => tag[0] === "d" && tag[1]?.startsWith("routstr.analytics.v2:")) &&
       new TextEncoder().encode(JSON.stringify(["EVENT", event])).length > 96 * 1024) return null;
   try {
-    if (!verifyEvent(event)) return null;
+    if (!verifySignedEvent(event)) return null;
     const payload = record(JSON.parse(event.content));
     const dTags = event.tags.filter((tag) => tag[0] === "d");
     const d = dTags[0]?.[1];
