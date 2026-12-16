@@ -83,6 +83,8 @@ test("Weekly restores signed older totals that Daily cannot display, without inv
   assert.equal(weekly.reportedProviderDays, 7);
   assert.equal(weekly.expectedProviderDays, 365);
   assert.equal(weekly.reportingProviders, 1);
+  assert.deepEqual([...weekly.providerTotals.values()], [{ requests: 140, tokens: 1400, msats: 7000 }]);
+  assert.equal(weekly.reportingByPeriod.reduce((a, b) => a + b), 1);
   assert.equal(weekly.latestDataDay, "2026-06-10");
   const restored = weekly.metrics.find((metric) => metric.timestamp === "2026-06-04T00:00:00Z");
   assert.equal(restored.period_end, "2026-06-11T00:00:00Z");

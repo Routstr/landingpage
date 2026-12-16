@@ -390,10 +390,23 @@ export function selectProviderDays(provider: StatsProvider, range: CompletedRang
   return result;
 }
 
+// Count a node only after resolving competing reports, including any weekly
+// replacement. The ranking and the chart then use exactly the same buckets.
+type ProviderTotal = { requests: number; msats: number; tokens: number };
+
+function includeProvider(totals: Map<string, ProviderTotal>, id: string, source: StatsDay) {
+  const total = totals.get(id) ?? { requests: 0, msats: 0, tokens: 0 };
+  total.requests += source.total_successful;
+  total.msats += source.total_revenue_msats;
+  total.tokens += source.total_tokens;
+  totals.set(id, total);
+}
+
 function selectWeeklyStats(providers: StatsProvider[], range: CompletedRange) {
   const selected = providers.map((provider) => ({ provider, days: selectProviderDays(provider, range) }));
   const metrics: StatsDay[] = [];
-  const reporting = new Set<string>();
+  const reportingByPeriod: number[] = [];
+  const providerTotals = new Map<string, ProviderTotal>();
   let completeProviderDays = 0;
   let reportedProviderDays = 0;
   let latestDataDay: string | null = null;
@@ -406,6 +419,7 @@ function selectWeeklyStats(providers: StatsProvider[], range: CompletedRange) {
     const metric = emptyDay(start);
     metric.period_end = `${dayKey(end)}T00:00:00Z`;
     metric.sourceInterval = bucketDays * 1440;
+    let reporters = 0;
     let reported = 0;
     let complete = 0;
     for (const { provider, days } of selected) {
@@ -441,7 +455,10 @@ function selectWeeklyStats(providers: StatsProvider[], range: CompletedRange) {
           if (latestDataDay === null || date > latestDataDay) latestDataDay = date;
         }
       }
-      if (sourceReported > 0) reporting.add(provider.providerId);
+      if (sourceReported > 0) {
+        includeProvider(providerTotals, provider.providerId, source);
+        reporters++;
+      }
       addDay(metric, source);
       reported += sourceReported;
       complete += sourceComplete;
@@ -451,16 +468,19 @@ function selectWeeklyStats(providers: StatsProvider[], range: CompletedRange) {
       : metric.legacy || metric.coverage === "partial" ? "partial" : "complete";
     completeProviderDays += complete;
     reportedProviderDays += reported;
+    reportingByPeriod.push(reporters);
     metrics.push(metric);
   }
-  return { metrics, completeProviderDays, reportedProviderDays, expectedProviderDays: providers.length * range.days,
-    reportingProviders: reporting.size, latestDataDay, hasData: reportedProviderDays > 0 };
+  return { metrics, reportingByPeriod, providerTotals, completeProviderDays, reportedProviderDays, expectedProviderDays: providers.length * range.days,
+    reportingProviders: providerTotals.size, latestDataDay, hasData: reportedProviderDays > 0 };
 }
 
 export function selectStats(providers: StatsProvider[], range: CompletedRange, grouping: StatsGrouping = "daily") {
   if (grouping === "weekly") return selectWeeklyStats(providers, range);
   const selected = providers.map((provider) => ({ provider, days: selectProviderDays(provider, range) }));
   const metrics: StatsDay[] = [];
+  const reportingByPeriod: number[] = [];
+  const providerTotals = new Map<string, ProviderTotal>();
   let completeProviderDays = 0;
   let reportedProviderDays = 0;
   for (let index = 0; index < range.days; index++) {
@@ -471,6 +491,7 @@ export function selectStats(providers: StatsProvider[], range: CompletedRange, g
       const source = selection.days[index];
       if (source.coverage === "missing") continue;
       addDay(day, source);
+      includeProvider(providerTotals, selection.provider.providerId, source);
       reported++;
       if (source.coverage === "complete") complete++;
     }
@@ -479,10 +500,11 @@ export function selectStats(providers: StatsProvider[], range: CompletedRange, g
       : day.legacy || day.coverage === "partial" ? "partial" : "complete";
     reportedProviderDays += reported;
     completeProviderDays += complete;
+    reportingByPeriod.push(reported);
     metrics.push(day);
   }
-  return { metrics, completeProviderDays, reportedProviderDays, expectedProviderDays: providers.length * range.days,
-    reportingProviders: selected.filter(({ days }) => days.some((day) => day.coverage !== "missing")).length,
+  return { metrics, reportingByPeriod, providerTotals, completeProviderDays, reportedProviderDays, expectedProviderDays: providers.length * range.days,
+    reportingProviders: providerTotals.size,
     latestDataDay: metrics.findLast((day) => day.coverage !== "missing")?.timestamp.slice(0, 10) ?? null,
     hasData: reportedProviderDays > 0,
   };

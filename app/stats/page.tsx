@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Check, ChevronDown, Copy, RotateCw, Search, X } from "lucide-react";
 import { type Event } from "nostr-tools";
 import { createPool } from "@/lib/relay-client";
 import {
@@ -25,7 +26,7 @@ import { companyIn } from "@/components/stats/model-company-icon";
 import { providerShortId } from "@/components/stats/stats-chart-domain";
 import { getDefaultRelays } from "@/lib/nostr";
 import { fetchListData } from "@/lib/api/price-sources";
-import { formatCompactCount } from "@/lib/number-format";
+import { UsageChart, count, share } from "./usage-chart";
 import { usageKey } from "@/lib/usage-count";
 import "@/components/layout/pages.css";
 import "./stats.css";
@@ -365,13 +366,14 @@ type Mode = "requests" | "sats" | "tokens";
 type Split = "models" | "makers" | "open";
 const KINDS = { open: "Open models", closed: "Closed models", unknown: "Not known" } as const;
 /** One row of a list: what it adds up to, and its value in each bar of the chart. */
-type Row = { requests: number; sats: number; tokens: number; bars: number[][] };
+type Totals = Record<Mode, number>;
+type Row = Totals & { bars: number[][] };
 
-const WINDOWS: { id: WindowKey; label: string; said: string }[] = [
-  { id: "7d", label: "7 days", said: "7 days" },
-  { id: "30d", label: "30 days", said: "30 days" },
-  { id: "90d", label: "90 days", said: "90 days" },
-  { id: "365d", label: "1 year", said: "year" },
+const WINDOWS: { id: WindowKey; label: string }[] = [
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "90d", label: "90 days" },
+  { id: "365d", label: "1 year" },
 ];
 const MODES: { id: Mode; label: string; unit: string }[] = [
   { id: "requests", label: "Requests", unit: "requests" },
@@ -381,16 +383,12 @@ const MODES: { id: Mode; label: string; unit: string }[] = [
 const AT: Record<Mode, number> = { requests: 0, sats: 1, tokens: 2 };
 /* The four largest parts of the chart each keep a colour of their own; the rest is one grey.
    These four stay apart for colour-blind readers too, and none is gold, which means sats here. */
-const COLOURS = ["#3987e5", "#199e70", "#9085e9", "#d55181"];
+const COLOURS = ["var(--st-blue)", "var(--st-teal)", "var(--st-violet)", "var(--st-orange)"];
 const REST = "color-mix(in srgb, var(--foreground) 22%, transparent)";
 const DIM = "color-mix(in srgb, var(--foreground) 13%, transparent)";
 const PARTS = 4;
-const FIRST_ROWS = 7;
-const MORE_ROWS = 10;
-
+const PAGE_SIZE = 10;
 const empty = (bars: number): Row => ({ requests: 0, sats: 0, tokens: 0, bars: Array.from({ length: bars }, () => [0, 0, 0]) });
-const count = (value: number) => (value > 0 ? formatCompactCount(value) : "—");
-const percent = (part: number) => (!(part > 0) ? "—" : part < 0.005 ? "<1%" : `${Math.round(part * 100)}%`);
 const each = (value: number) => (value >= 10 ? Math.round(value).toString() : value >= 0.1 ? value.toFixed(1) : value > 0 ? "<0.1" : "0");
 
 /**
@@ -411,6 +409,7 @@ function tally(metrics: StatsDay[], split: Split, open?: Map<string, boolean>) {
   // whose mark stands before a row: found from the model's name, and kept for the maker's row too
   const marks = new Map<string, ReturnType<typeof companyIn>>();
   const totals = empty(metrics.length);
+  const companies = new Map<string, ReturnType<typeof companyIn>>();
   metrics.forEach((bar, index) => {
     const whole = [bar.total_successful, bar.total_revenue_msats / 1000, bar.total_tokens];
     totals.requests += whole[0];
@@ -423,7 +422,8 @@ function tally(metrics: StatsDay[], split: Split, open?: Map<string, boolean>) {
       const model = family(usageKey(name));
       if (!model || model === "unknown") continue;
       const known = open?.get(model);
-      const company = companyIn(model);
+      if (!companies.has(model)) companies.set(model, companyIn(model));
+      const company = companies.get(model);
       const key = split === "models" ? model
         : split === "makers" ? (company?.name ?? "Other makers")
         : known === undefined ? KINDS.unknown : known ? KINDS.open : KINDS.closed;
@@ -453,18 +453,159 @@ function tally(metrics: StatsDay[], split: Split, open?: Map<string, boolean>) {
   return { rows, totals, marks };
 }
 
+const SPLITS = [
+  { id: "models", label: "Models", single: "Model" },
+  { id: "makers", label: "Makers", single: "Maker" },
+  { id: "open", label: "Weights", single: "Weights" },
+] as const;
+const stamp = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+type View = { period: WindowKey; show: Mode; by: Split; node: string | null; part: string | null };
+const defaults: View = { period: "30d", show: "sats", by: "models", node: null, part: null };
+
+function useStatsView() {
+  const [view, setView] = useState(defaults);
+  useEffect(() => {
+    const read = () => {
+      const params = new URLSearchParams(window.location.search);
+      setView({
+        period: WINDOWS.find((item) => item.id === params.get("period"))?.id ?? defaults.period,
+        show: MODES.find((item) => item.id === params.get("show"))?.id ?? defaults.show,
+        by: SPLITS.find((item) => item.id === params.get("by"))?.id ?? defaults.by,
+        node: params.get("node") || null,
+        part: params.get("part") || null,
+      });
+    };
+    read();
+    window.addEventListener("popstate", read);
+    return () => window.removeEventListener("popstate", read);
+  }, []);
+
+  const change = (patch: Partial<View>) => {
+    const next = { ...view, ...patch };
+    const url = new URL(window.location.href);
+    for (const key of Object.keys(defaults) as (keyof View)[]) {
+      const value = next[key];
+      if (value && value !== defaults[key]) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState(window.history.state, "", url);
+    setView(next);
+    pulse();
+  };
+  return { view, change };
+}
+
+function CopyView() {
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(""), 2500);
+    return () => clearTimeout(timer);
+  }, [status]);
+  return (
+    <button type="button" className="st-copy" data-idle={!status || undefined} aria-label="Copy link to this view" title="Copy link to this view"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(window.location.href);
+          setStatus("Copied");
+        } catch { setStatus("Copy the address from your browser"); }
+      }}>
+      {status === "Copied" ? <Check size={16} /> : <Copy size={16} />}
+      <span role="status">{status || "Copy link"}</span>
+    </button>
+  );
+}
+
+type Ranking = { id: string; label: string; values: Totals; mark?: ReturnType<typeof companyIn>; color?: string };
+
+function Rankings({ groups, nodes, groupTotal, split, mode, selected, nodeId, change }: {
+  groups: Ranking[];
+  groupTotal: number;
+  nodes: Ranking[];
+  split: Split;
+  mode: Mode;
+  selected: string | null;
+  nodeId: string | null;
+  change: (patch: Partial<View>) => void;
+}) {
+  const [byNode, setByNode] = useState(false);
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const group = SPLITS.find(({ id }) => id === split)!;
+  const rows = byNode ? nodes : groups;
+  const term = search.trim().toLowerCase();
+  const filtered = rows.filter(({ label }) => label.toLowerCase().includes(term));
+  const name = byNode ? "Node" : group.single;
+  const heading = byNode ? "Nodes" : group.label;
+  const select = (id: string) => {
+    if (byNode) change({ node: nodeId === id ? null : id, part: null });
+    else change({ part: selected === id ? null : id });
+    const overview = document.getElementById("st-overview");
+    overview?.focus({ preventScroll: true });
+    overview?.scrollIntoView({ block: "start" });
+  };
+  const total = byNode ? nodes.reduce((sum, row) => sum + row.values[mode], 0) : groupTotal;
+  const more = filtered.length - limit;
+  return (
+    <section className="st-rank" aria-label="Rankings">
+      <div className="st-rank-head">
+        <div role="group" aria-label="Rank by">
+          {[group.label, "Nodes"].map((label) => (
+            <button key={label} type="button" aria-pressed={heading === label} onClick={() => {
+              setByNode(label === "Nodes"); setSearch(""); setLimit(PAGE_SIZE);
+            }}>{label} <span>{label === "Nodes" ? nodes.length : groups.length}</span></button>
+          ))}
+        </div>
+        <label className="st-search">
+          <Search aria-hidden size={16} />
+          <input type="search" aria-label={`Search ${heading.toLowerCase()}`} placeholder={`Search ${heading.toLowerCase()}`}
+            value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} />
+        </label>
+      </div>
+      <div className="st-grid st-columns">
+        <span>{name}{byNode && nodeId ? " · full network" : ""}</span>
+        {MODES.map(({ id, label }) => (
+          <button type="button" key={id} aria-pressed={mode === id} onClick={() => change({ show: id })}>
+            {mode === id && <ArrowDown size={13} />}{label}
+          </button>
+        ))}
+        <span>Share</span>
+      </div>
+      {filtered.slice(0, limit).map(({ id, label, values, mark, color }) => (
+        <button className="st-row st-grid" key={id} type="button" aria-pressed={(byNode ? nodeId : selected) === id}
+          onClick={() => select(id)} title={byNode ? "Filter the chart by this node" : "Highlight this row in the chart"}>
+          <span className="st-name">
+            {!byNode && split !== "open" && <Mark company={mark} />}
+            <span>{label}</span>
+          </span>
+          {MODES.map(({ id: metric, unit }) => (
+            <span key={metric} data-by={mode === metric || undefined} title={values[metric].toLocaleString("en-US")}>
+              {count(values[metric])}<span className="sr-only"> {unit}</span>
+            </span>
+          ))}
+          <span className="st-share">
+            <span><i style={{ width: total > 0 ? Math.min(100, 100 * values[mode] / total) + "%" : "0%", background: color }} /></span>
+            <b>{share(values[mode], total)}</b>
+          </span>
+        </button>
+      ))}
+      {!filtered.length && <p className="st-message" role="status">{term ? "No matches for this search." : "No breakdown was reported."}</p>}
+      <div className="st-more">
+        <span>{Math.min(limit, filtered.length)} of {filtered.length} {heading.toLowerCase()}</span>
+        {more > 0 && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, more)} more</button>}
+        {limit > PAGE_SIZE && <button type="button" onClick={() => setLimit(PAGE_SIZE)}>Show fewer</button>}
+      </div>
+    </section>
+  );
+}
+
 function StatsPageContent() {
-  const [selectedWindow, setSelectedWindow] = useState<WindowKey>("30d");
-  const [mode, setMode] = useState<Mode>("sats");
-  const [split, setSplit] = useState<Split>("models");
-  const [lit, setLit] = useState<string | null>(null);
-  const [nodeId, setNodeId] = useState<string | null>(null);
-  const [over, setOver] = useState<number | null>(null);
-  const [shownParts, setShownParts] = useState(FIRST_ROWS);
-  const [shownNodes, setShownNodes] = useState(FIRST_ROWS);
+  const { view, change } = useStatsView();
+  const { period: selectedWindow, show: mode, by: split, node: nodeId, part: lit } = view;
   const queryClient = useQueryClient();
   const emptyTimelines = useMemo<ProviderTimeline[]>(() => [], []);
-  const { data, error: queryError, isPending } = useQuery({
+  const { data, error: queryError, isPending, isFetching, refetch } = useQuery({
     queryKey: STATS_QUERY_KEY,
     // A refresh keeps the last checked result on screen, not unchecked progress.
     queryFn: ({ signal }) => fetchStatsSnapshotsWithFallback(signal, queryClient.getQueryData(STATS_QUERY_KEY)
@@ -479,6 +620,20 @@ function StatsPageContent() {
   const loading = isPending && !data;
   const error = timelines.length > 0 ? null
     : (data?.emptyMessage ?? (loading ? null : queryError instanceof Error ? queryError.message : queryError ? "Unable to load analytics snapshots." : null));
+
+  const coverage = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const outside = ({ target }: PointerEvent | FocusEvent) => {
+      const panel = coverage.current;
+      if (panel?.open && target instanceof Node && !panel.contains(target)) panel.open = false;
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+    };
+  }, []);
 
   const [today, setToday] = useState<string | null>(null);
   useEffect(() => {
@@ -506,287 +661,153 @@ function StatsPageContent() {
   const all = useMemo(() => selectStats(visible, range, grouping), [visible, range, grouping]);
   const mine = useMemo(() => (node ? selectStats([node], range, grouping) : null), [node, range, grouping]);
   const selection = mine ?? all;
-  /* Whether a model's weights are public comes from OpenRouter's list, under the names this page
-     gives models. A model the list does not know is not guessed at. */
-  const [open, setOpen] = useState<Map<string, boolean>>(() => new Map());
-  useEffect(() => {
-    let alive = true;
-    void fetchListData().then((list) => {
-      if (!alive) return;
+  // Only the weights view needs the external model list.
+  const weights = useQuery({
+    queryKey: ["stats-weights"],
+    enabled: split === "open",
+    staleTime: STATS_REFETCH_MS,
+    queryFn: async () => {
+      const list = await fetchListData();
       const byName = new Map<string, boolean>();
       list.open.forEach((isOpen, id) => {
         const name = family(usageKey(id));
-        byName.set(name, (byName.get(name) ?? false) || isOpen);
+        byName.set(name, byName.get(name) || isOpen);
       });
-      setOpen(byName);
-    });
-    return () => { alive = false; };
-  }, []);
-  const { rows, totals, marks } = useMemo(() => tally(selection.metrics, split, open), [selection.metrics, split, open]);
+      return byName;
+    },
+  });
+  const { rows, totals, marks } = useMemo(() => tally(selection.metrics, split, weights.data), [selection.metrics, split, weights.data]);
   const at = AT[mode];
-  const value = (row: Row) => (mode === "requests" ? row.requests : mode === "sats" ? row.sats : row.tokens);
-  const ranked = useMemo(
-    () => Array.from(rows.entries()).sort((a, b) => (mode === "requests" ? b[1].requests - a[1].requests : mode === "sats" ? b[1].sats - a[1].sats : b[1].tokens - a[1].tokens)),
-    [rows, mode],
-  );
-  const partsKey = ranked.filter(([name]) => name !== "Other makers").slice(0, PARTS).map(([name]) => name).join("\n");
-  const parts = useMemo(() => (partsKey ? partsKey.split("\n") : []), [partsKey]);
+  const metric = MODES.find(({ id }) => id === mode)!;
+  const ranked = Array.from(rows.entries()).sort(([a, left], [b, right]) => right[mode] - left[mode] || a.localeCompare(b));
+  const nodes = Array.from(all.providerTotals, ([id, total]) => {
+    const name = nameOf.get(id) ?? providerShortId(id);
+    return {
+      id, label: sameName.has(name) ? name + " · " + providerShortId(id) : name,
+      values: { requests: total.requests, sats: total.msats / 1000, tokens: total.tokens },
+    };
+  }).sort((a, b) => b.values[mode] - a.values[mode] || a.label.localeCompare(b.label));
 
-  /* A part keeps its colour while it stays among the largest, whatever the chart is drawing:
-     colour follows the model, not its place in the list. */
-  const [held, setHeld] = useState<Record<string, number>>({});
-  const slots = useMemo(() => {
-    const next: Record<string, number> = {};
-    for (const name of parts) if (held[name] !== undefined && !Object.values(next).includes(held[name])) next[name] = held[name];
-    for (const name of parts) {
-      if (next[name] !== undefined) continue;
-      next[name] = COLOURS.findIndex((_, index) => !Object.values(next).includes(index));
-    }
-    return next;
-  }, [parts, held]);
-  useEffect(() => {
-    if (JSON.stringify(slots) !== JSON.stringify(held)) setHeld(slots);
-  }, [slots, held]);
-  const colour = (name: string) => (slots[name] !== undefined ? COLOURS[slots[name]] : REST);
-
-  const nodeRows = useMemo(() => visible
-    .map((provider) => {
-      const own = selectStats([provider], range, grouping);
-      if (!own.hasData) return null;
-      const sum = tally(own.metrics, "makers").totals;
-      return { id: provider.providerId, requests: sum.requests, sats: sum.sats, tokens: sum.tokens };
-    })
-    .filter((row): row is { id: string; requests: number; sats: number; tokens: number } => row !== null && (row.requests > 0 || row.sats > 0)),
-  [visible, range, grouping]);
-  const network = useMemo(() => tally(all.metrics, "makers").totals, [all.metrics]);
-  const nodesRanked = [...nodeRows].sort((a, b) => (mode === "requests" ? b.requests - a.requests : mode === "sats" ? b.sats - a.sats : b.tokens - a.tokens));
-
-  // what is picked must still be there after the period or the split changes
-  const litRow = lit ? (rows.get(lit) ?? null) : null;
-  const pick = (name: string) => { setLit((now) => (now === name ? null : name)); pulse(); };
-  const pickNode = (id: string | null) => { setNodeId((now) => (now === id ? null : id)); setLit(null); pulse(); };
-
-  // the chart: a bar for each day (each week over a year), cut into its parts
+  const selected = lit && rows.has(lit) ? lit : null;
+  const groups = ranked.map(([id, values], index) => ({
+    id, label: id, values, mark: marks.get(id), color: COLOURS[index] ?? REST,
+  }));
   const heights = totals.bars.map((bar) => bar[at]);
-  const max = Math.max(0, ...heights);
-  const pow = max > 0 ? 10 ** Math.floor(Math.log10(max)) : 1;
-  const step = [0.25, 0.5, 1, 2, 2.5, 5].map((m) => m * pow).find((size) => max / size <= 4) ?? pow;
-  const lines: number[] = [];
-  for (let line = step; line < max * 0.98; line += step) lines.push(line);
-  const top = Math.max((lines.at(-1) ?? 0) + step * 0.35, max * 1.05, 1);
-  const cut = (index: number) => {
-    const whole = heights[index];
-    if (litRow && lit) {
-      const part = Math.min(whole, litRow.bars[index][at]);
-      return [{ name: lit, value: part, fill: slots[lit] !== undefined ? colour(lit) : mode === "sats" ? "var(--gold)" : "var(--ink)" }, { name: "Everything else", value: whole - part, fill: DIM }];
-    }
-    const list = parts.map((name) => ({ name, value: rows.get(name)?.bars[index][at] ?? 0, fill: colour(name) }));
-    if (split !== "open") list.push({ name: split === "models" ? "All other models" : "All other makers", value: Math.max(0, whole - list.reduce((sum, part) => sum + part.value, 0)), fill: REST });
-    return list;
-  };
-  const date = (index: number) => {
-    const bar = selection.metrics[index];
-    const from = new Date(bar.timestamp).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
-    if (grouping !== "weekly" || !bar.period_end) return from;
-    return `${from} to ${new Date(Date.parse(bar.period_end) - DAY_MS).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" })}`;
-  };
-  const ticks = selection.metrics.length > 1 ? [0, Math.round((selection.metrics.length - 1) / 3), Math.round(((selection.metrics.length - 1) * 2) / 3), selection.metrics.length - 1] : [0];
-  const unit = MODES.find((option) => option.id === mode)!.unit;
-  const said = WINDOWS.find((option) => option.id === selectedWindow)!.said;
-  const nodeName = node ? nameOf.get(node.providerId) : null;
-  const hasPartialCoverage = selection.reportedProviderDays < selection.expectedProviderDays || selection.completeProviderDays < selection.reportedProviderDays;
-  const relays = Object.values(data?.relayStatuses ?? {});
-
-  const share = (row: { requests: number; sats: number }, of: { requests: number; sats: number }) => (
-    <>
-      <span className="st-share" data-by={mode === "requests" || undefined}>
-        <u><i style={{ width: `${of.requests > 0 ? (row.requests / of.requests) * 100 : 0}%` }} /></u>
-        <b>{count(row.requests)}</b>
-        <em>{percent(row.requests / of.requests)}</em>
-      </span>
-      <span className="st-share" data-sats data-by={mode === "sats" || undefined}>
-        <u><i style={{ width: `${of.sats > 0 ? (row.sats / of.sats) * 100 : 0}%` }} /></u>
-        <b>{count(row.sats)}</b>
-        <em>{percent(row.sats / of.sats)}</em>
-      </span>
-    </>
-  );
-  // Every reported token over every completed request; a request whose provider sent no usage adds nothing.
+  const series = (selected ? groups.filter(({ id }) => id === selected) : groups.slice(0, PARTS))
+    .map(({ id, values, color }) => ({
+      name: id, total: values[mode], color: selected && color === REST ? "var(--gold)" : color,
+      values: values.bars.map((bar) => bar[at]), rest: false,
+    }));
+  if (selected || split !== "open") {
+    const rest = heights.map((v, i) => Math.max(0, v - series.reduce((sum, part) => sum + part.values[i], 0)));
+    if (rest.some((v) => v > 0.00001)) series.push({
+      name: selected ? "Everything else" : "Other " + split, color: selected ? DIM : REST, values: rest,
+      total: rest.reduce((sum, v) => sum + v, 0), rest: true,
+    });
+  }
   const tokensEach = totals.requests > 0 ? totals.tokens / totals.requests : null;
-  const leftRows = ranked.slice(0, shownParts);
-  const rightRows = nodesRanked.slice(0, shownNodes);
-  const answered = relays.filter((relay) => RELAY_STATE_META[relay.state].answered).length;
+  const notes = {
+    requests: totals.requests && totals.requests < range.days ? "<1 per day" : count(totals.requests / range.days) + " per day",
+    sats: totals.requests ? each(totals.sats / totals.requests) + " per request" : "—",
+    tokens: tokensEach === null ? "—" : count(tokensEach) + " per request",
+  };
+  const relays = Object.values(data?.relayStatuses ?? {});
+  const partial = selection.reportedProviderDays < selection.expectedProviderDays || selection.completeProviderDays < selection.reportedProviderDays;
+  const status = isFetching ? (data ? "Updating reports" : "Fetching reports")
+    : queryError ? "Refresh failed" : data?.historyIncomplete ? "Incomplete history" :
+      !selection.hasData ? "No reports" : partial ? "Partial coverage" : "Coverage";
+  const scope = nodeId && nodes.find((n) => n.id === nodeId);
+  const valid = selection.hasData && (!nodeId || node);
+  const clearNode = () => change({ node: null, part: null });
 
   return (
     <SiteShell>
-      <section className="pg st">
-        <p className="pg-label">Stats</p>
-        <h1 className="pg-title">
-          <span><i>What runs</i></span>{" "}
-          <span><i style={{ "--i": 1 } as CSSProperties}>through it.</i></span>
-        </h1>
-        <p className="pg-lede">
-          {all.hasData ? <><b>{all.reportingProviders}</b> {all.reportingProviders === 1 ? "node" : "nodes"} published what {all.reportingProviders === 1 ? "it" : "they"} served in the last {said}, each signed with its own key. This is {all.reportingProviders === 1 ? "its" : "their"} count{all.reportingProviders === 1 ? "" : ", added up"}.</>
-            : "Nodes can publish what they served, each signed with its own key. This is their count, added up."}
-        </p>
-        <div className="pg-tools st-tools">
-          <div className="pg-switch" role="group" aria-label="Period">
-            {WINDOWS.map((option) => (
-              <button key={option.id} type="button" aria-pressed={selectedWindow === option.id} onClick={() => { setSelectedWindow(option.id); setOver(null); }}>{option.label}</button>
-            ))}
-          </div>
-          {nodeName ? (
-            <p className="st-only">Showing only <b>{nodeName}</b><button type="button" onClick={() => pickNode(null)}>Show all nodes</button></p>
-          ) : null}
-          {relays.length > 0 ? (
-            <p className="pg-relays pg-far" role="img" aria-label={`${answered} of ${relays.length} relays answered`}>
-              {relays.map((relay) => (
-                <i key={relay.url} data-on={RELAY_STATE_META[relay.state].answered || undefined} title={`${relay.url.replace(/^wss:\/\//, "").replace(/\/$/, "")}: ${RELAY_STATE_META[relay.state].label}`} />
+      <section className="pg st" aria-labelledby="st-title">
+        <div className="st-header">
+          <h1 id="st-title">Network activity</h1>
+          <div className="st-tools">
+            <div className="st-switch" role="group" aria-label="Period">
+              {WINDOWS.map(({ id, label }) => (
+                <button key={id} type="button" aria-pressed={selectedWindow === id}
+                  onClick={() => change({ period: id })}>{label}</button>
               ))}
-              <span>{answered} of {relays.length} relays</span>
-            </p>
-          ) : null}
+            </div>
+            <CopyView />
+          </div>
+        </div>
+        <div className="st-context">
+          <span>{today ? stamp.formatRange(range.start, range.end - DAY_MS) + " UTC" : "Completed UTC days"}</span>
+          <details className="st-how" ref={coverage} onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }}>
+            <summary>
+              {all.reportingProviders > 0 && <span>{all.reportingProviders} reporting {all.reportingProviders === 1 ? "node" : "nodes"}</span>}
+              <span role="status">{status}</span><ChevronDown size={14} />
+            </summary>
+            <div>
+              <p>Totals come from reports signed by independent nodes. Today is excluded. A missing report does not count as zero.</p>
+              {partial && <p>Some nodes reported only part of this period. Averages use all {range.days} days.</p>}
+              {grouping === "weekly" && <p>Weekly bars run Thursday through Wednesday. The first and last bars can cover fewer days.</p>}
+              {sanity.hiddenProviders > 0 && <p>Excluded {sanity.hiddenProviders} test or staging nodes.</p>}
+              {sanity.droppedBuckets > 0 && <p>Excluded {sanity.droppedBuckets} unusually high revenue reports.</p>}
+              {data?.historyIncomplete && <p>Some relays did not return their full history.</p>}
+              {relays.map(({ url, state }) => <div key={url}><span>{new URL(url).host}</span><span>{RELAY_STATE_META[state].label}</span></div>)}
+              <p>{data?.refreshedAt ? `Checked ${formatUpdatedAt(data.refreshedAt / 1000)} UTC` : "These totals may change as more reports arrive."}</p>
+              <button type="button" disabled={isFetching} onClick={() => void refetch()}><RotateCw size={14} /> Refresh reports</button>
+            </div>
+          </details>
         </div>
 
-        {loading ? (
-          <p className="pg-none">Reading the reports from the relays…</p>
-        ) : error ? (
-          <p className="pg-none">{error}</p>
-        ) : !selection.hasData ? (
-          <p className="pg-none">No report covers this period. A missing report does not mean nothing was served.</p>
-        ) : (
-          <>
-            <div className="st-nums" role="group" aria-label="What the chart draws">
-              <button type="button" className="st-num" aria-pressed={mode === "requests"} onClick={() => setMode("requests")}>
-                <b>{count(totals.requests)}</b><span>Requests</span>
-                <small>{totals.requests > 0 && totals.requests < range.days ? "under 1" : count(totals.requests / range.days)} a day</small>
-              </button>
-              <button type="button" className="st-num" aria-pressed={mode === "sats"} onClick={() => setMode("sats")}>
-                <b>{count(totals.sats)}</b><span>Sats paid to {node ? "this node" : "nodes"}</span>
-                <small>{totals.requests > 0 ? `${each(totals.sats / totals.requests)} sats a request` : " "}</small>
-              </button>
-              <button type="button" className="st-num" aria-pressed={mode === "tokens"} onClick={() => setMode("tokens")}>
-                <b>{count(totals.tokens)}</b><span>Tokens</span>
-                <small>{tokensEach === null ? " " : `${count(tokensEach)} a request`}</small>
-              </button>
+        <div id="st-overview" role="region" tabIndex={-1} aria-label="Activity overview">
+          {nodeId && <div className="st-filter">
+            <span>{scope ? scope.label : "Selected node"}</span>
+            <button type="button" onClick={clearNode}>Show all nodes <X size={14} /></button>
+          </div>}
+          {loading ? (
+            <div className="st-skeleton" role="status"><span>Loading signed reports…</span></div>
+          ) : error || !valid ? (
+            <div className="st-message" role="status">
+              <p>{error ?? (nodeId ? "This node has no reports for this period." : "No reports cover this period yet.")}</p>
+              <button type="button" disabled={isFetching} onClick={() => void refetch()}><RotateCw size={15} /> Try again</button>
             </div>
-
-            <div className="st-chart">
-              <div className="st-cap">
-                {litRow && lit ? (
-                  <>
-                    <p><u className="st-chip" style={{ background: cut(0)[0].fill }} /><b>{lit}</b> · {count(value(litRow))} {unit} · {percent(value(litRow) / value(totals))} of all</p>
-                    <p className="st-quiet">{litRow.requests > 0 ? `${each(litRow.sats / litRow.requests)} sats a request` : ""}</p>
-                  </>
-                ) : (
-                  <>
-                    <p><b>{MODES.find((option) => option.id === mode)!.label} a {grouping === "weekly" ? "week" : "day"}</b></p>
-                    <p className="st-key">
-                      {cut(0).map((part) => <span key={part.name}><u className="st-chip" style={{ background: part.fill }} />{part.name}</span>)}
-                    </p>
-                  </>
-                )}
-              </div>
-              <div className="st-plot" onPointerLeave={() => setOver(null)}>
-                {lines.map((line) => <div key={line} className="st-line" style={{ bottom: `${(line / top) * 100}%` }}><em>{formatCompactCount(line)}</em></div>)}
-                <div className="st-line" style={{ bottom: 0 }} />
-                {heights.map((height, index) => (
-                  <button
-                    key={selection.metrics[index].timestamp}
-                    type="button"
-                    className="st-slot"
-                    data-over={over === index || undefined}
-                    aria-label={`${date(index)}: ${count(height)} ${unit}`}
-                    onPointerEnter={() => setOver(index)}
-                    onFocus={() => setOver(index)}
-                    onBlur={() => setOver(null)}
-                    onClick={() => setOver(index)}
-                  >
-                    <span className="st-bar" style={{ height: `${(height / top) * 100}%` }}>
-                      {cut(index).map((part) => (part.value > 0 ? <i key={part.name} style={{ flex: `${part.value} 0 0`, background: part.fill }} /> : null))}
-                    </span>
+          ) : (
+            <>
+              <div className="st-nums" role="group" aria-label="Chart metric">
+                {MODES.map(({ id, label }) => (
+                  <button key={id} type="button" className="st-num" aria-pressed={mode === id}
+                    title={totals[id].toLocaleString("en-US")} onClick={() => change({ show: id })}>
+                    <span>{label}</span><b>{count(totals[id])}</b><small>{notes[id]}</small>
                   </button>
                 ))}
-                {over !== null && over < heights.length ? (
-                  <div className="st-tip" data-left={over > heights.length / 2 || undefined} style={{ "--at": (over + 0.5) / heights.length } as CSSProperties}>
-                    <h3>{date(over)} · {count(heights[over])} {unit}</h3>
-                    <p>{selection.metrics[over].coverage === "missing" ? "No node reported" : `${visible.filter((provider) => (node ? provider === node : true) && selectStats([provider], range, grouping).metrics[over]?.coverage !== "missing").length} ${node ? "node" : "nodes"} reported`}</p>
-                    {cut(over).map((part) => (
-                      <div key={part.name}><u className="st-chip" style={{ background: part.fill }} /><span>{part.name}</span><b>{count(part.value)}</b><em>{percent(part.value / heights[over])}</em></div>
-                    ))}
-                  </div>
-                ) : null}
               </div>
-              <div className="st-days">{ticks.map((index) => <span key={index}>{date(index).split(" to ")[0]}</span>)}</div>
-            </div>
-
-            <div className="st-two">
-              <div>
-                <div className="st-head">
-                  <h2>{node ? "What it served" : "What was asked for"}</h2>
-                  <div className="pg-switch" role="group" aria-label="Split by">
-                    <button type="button" aria-pressed={split === "models"} onClick={() => { setSplit("models"); setLit(null); setShownParts(FIRST_ROWS); }}>Models</button>
-                    <button type="button" aria-pressed={split === "makers"} onClick={() => { setSplit("makers"); setLit(null); setShownParts(FIRST_ROWS); }}>Makers</button>
-                    {open.size > 0 ? <button type="button" aria-pressed={split === "open"} onClick={() => { setSplit("open"); setLit(null); setShownParts(FIRST_ROWS); }}>Open or closed</button> : null}
-                  </div>
+              <div className="st-controls">
+                <h2>{metric.label} per {grouping === "weekly" ? "week" : "day"}</h2>
+                <div className="st-switch" role="group" aria-label="Group chart by">
+                  {SPLITS.map(({ id, label }) => (
+                    <button key={id} type="button" aria-pressed={split === id} onClick={() => change({ by: id, part: null })}>{label}</button>
+                  ))}
                 </div>
-                <div className="st-cols"><span>{split === "models" ? "Model" : split === "makers" ? "Maker" : "Weights"}</span><span className="st-over" data-by={mode === "requests" || undefined}><b>Requests</b><em>share</em></span><span className="st-over" data-by={mode === "sats" || undefined}><b>Sats paid</b><em>share</em></span></div>
-                {leftRows.map(([name, row], index) => (
-                  <button key={name} type="button" className="st-row" style={{ "--n": Math.max(0, index - Math.max(FIRST_ROWS, shownParts - MORE_ROWS)) } as CSSProperties} data-on={lit === name || undefined} aria-pressed={lit === name} onClick={() => pick(name)}>
-                    <span className="st-name">
-                      <u className="st-chip" style={{ background: colour(name) }} />
-                      {split === "open" ? null : <Mark company={marks.get(name)} />}
-                      <span>{name}</span>
-                    </span>
-                    {share(row, totals)}
-                  </button>
-                ))}
-                {ranked.length > FIRST_ROWS ? (
-                  <p className="pg-rest">
-                    <span className="pg-count">{leftRows.length} of {ranked.length}</span>
-                    {shownParts < ranked.length ? <button type="button" onClick={() => setShownParts(shownParts + MORE_ROWS)}>Show {Math.min(MORE_ROWS, ranked.length - shownParts)} more</button> : null}
-                    {shownParts > FIRST_ROWS ? <button type="button" onClick={() => setShownParts(FIRST_ROWS)}>Show fewer</button> : null}
-                  </p>
-                ) : null}
               </div>
-              <div>
-                <div className="st-head"><h2>Which nodes served it</h2></div>
-                <div className="st-cols"><span>Node</span><span className="st-over" data-by={mode === "requests" || undefined}><b>Requests</b><em>share</em></span><span className="st-over" data-by={mode === "sats" || undefined}><b>Sats paid</b><em>share</em></span></div>
-                {rightRows.map((row, index) => (
-                  <button key={row.id} type="button" className="st-row" style={{ "--n": Math.max(0, index - Math.max(FIRST_ROWS, shownNodes - MORE_ROWS)) } as CSSProperties} data-on={nodeId === row.id || undefined} aria-pressed={nodeId === row.id} onClick={() => pickNode(row.id)}>
-                    <span className="st-name"><span>{nameOf.get(row.id)}{sameName.has(nameOf.get(row.id) ?? "") ? <small> {providerShortId(row.id)}</small> : null}</span></span>
-                    {share(row, network)}
-                  </button>
-                ))}
-                {nodesRanked.length > FIRST_ROWS ? (
-                  <p className="pg-rest">
-                    <span className="pg-count">{rightRows.length} of {nodesRanked.length}</span>
-                    {shownNodes < nodesRanked.length ? <button type="button" onClick={() => setShownNodes(shownNodes + MORE_ROWS)}>Show {Math.min(MORE_ROWS, nodesRanked.length - shownNodes)} more</button> : null}
-                    {shownNodes > FIRST_ROWS ? <button type="button" onClick={() => setShownNodes(FIRST_ROWS)}>Show fewer</button> : null}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-
-            <p className="st-foot">Whole UTC days, today left out. A node that sends no report adds nothing, so real use is higher.</p>
-            <details className="st-how">
-              <summary>How this is counted</summary>
-              <p>{dayKey(range.start)} to {dayKey(range.end - DAY_MS)} UTC. {data?.refreshedAt ? `Checked ${formatUpdatedAt(data.refreshedAt / 1000)} UTC.` : "Showing saved reports the relays have not confirmed yet."}</p>
-              {grouping === "weekly" ? <p>Over a year the bars are weeks, Thursday to Wednesday, so that older reports fit. They can hold older totals that have no daily split.</p> : null}
-              {hasPartialCoverage ? <p>Some nodes have no report for parts of this period. Totals and shares use the reports received. Nothing missing is filled in.</p> : null}
-              {sanity.hiddenProviders > 0 ? <p>{sanity.hiddenProviders === 1 ? "One node is" : `${sanity.hiddenProviders} nodes are`} left out: test or staging nodes.</p> : null}
-              {sanity.droppedBuckets > 0 ? <p>{sanity.droppedBuckets === 1 ? "One report is" : `${sanity.droppedBuckets} reports are`} left out: the sats they claim are far above every other report.</p> : null}
-              {data?.historyIncomplete ? <p>Some reports could not be fetched.</p> : null}
-              {relays.length > 0 ? <p>Relays: {relays.map((relay) => `${relay.url.replace(/^wss:\/\//, "").replace(/\/$/, "")} ${RELAY_STATE_META[relay.state].label}`).join(", ")}.</p> : null}
-            </details>
-          </>
-        )}
+              {split === "open" && <p className="st-info">{weights.isFetching ? "Checking model weights…" :
+                weights.data?.size ? "Open and closed weights follow the OpenRouter catalog." : "Weight information is unavailable."}</p>}
+              {lit && <div className="st-filter">
+                <span>{selected ?? "No matching reports for this selection"}</span>
+                <button type="button" onClick={() => change({ part: null })}>Clear highlight <X size={14} /></button>
+              </div>}
+              <UsageChart key={selectedWindow} periods={selection.metrics} reporting={selection.reportingByPeriod}
+                heights={heights} total={totals[mode]} series={series} unit={metric.unit}
+                selected={selected} onPick={(id) => change({ part: selected === id ? null : id })} />
+              <Rankings key={split} groups={groups} nodes={nodes} groupTotal={totals[mode]} split={split} mode={mode}
+                selected={selected} nodeId={nodeId} change={change} />
+            </>
+          )}
+        </div>
       </section>
     </SiteShell>
   );
 }
-
-
 
 export default function StatsPage() {
   const [queryClient] = useState(

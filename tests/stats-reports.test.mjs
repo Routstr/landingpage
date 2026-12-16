@@ -97,6 +97,11 @@ test("completed ranges have exact UTC edges, including leap years and timezone o
 test("real Core SDK signature and daily model partitions survive end to end", async () => {
   const report = await parse(fixture);
   const selection = selectStats(buildProviders([report]), completedRange("7d", NOW));
+  assert.deepEqual(selection.reportingByPeriod, [0, 0, 0, 1, 1, 1, 1]);
+  const weekly = selectStats(buildProviders([report]), completedRange("7d", NOW), "weekly");
+  assert.deepEqual(weekly.reportingByPeriod, [1, 1]);
+  assert.deepEqual(selection.providerTotals.get(report.providerId), { requests: 3, tokens: 190, msats: 3250 });
+  assert.deepEqual(weekly.providerTotals, selection.providerTotals);
   assert.equal(selection.completeProviderDays, 4);
   assert.equal(selection.expectedProviderDays, 7);
   assert.equal(selection.latestDataDay, "2026-09-17");
