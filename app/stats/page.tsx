@@ -136,18 +136,29 @@ function retainFreshCachedCoords(coords: Record<string, CachedCoord>, now = Date
   return Object.fromEntries(Object.entries(coords).filter(([, coord]) => coord.lastObservedAtMs >= now - STATS_CACHE_TTL_MS));
 }
 
-async function readStatsCache(): Promise<Record<string, CachedCoord>> {
+async function readStatsCache(checked: Record<string, CachedCoord> = {}): Promise<Record<string, CachedCoord>> {
   if (typeof window === "undefined") return {};
   try {
     const raw = JSON.parse(window.localStorage.getItem(STATS_CACHE_KEY) ?? "null");
     if (!isRecord(raw) || !isRecord(raw.coords)) return {};
     const coords: Record<string, CachedCoord> = {};
-    await Promise.all(Object.entries(raw.coords).map(async ([key, value]) => {
+    const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+    let slice = Date.now();
+    for (const [key, value] of Object.entries(raw.coords)) {
       if (!isRecord(value) || typeof value.lastObservedAtMs !== "number" ||
-          value.lastObservedAtMs < Date.now() - STATS_CACHE_TTL_MS || value.lastObservedAtMs > Date.now()) return;
-      const report = await parseStatsEvent(value.event);
+          value.lastObservedAtMs < Date.now() - STATS_CACHE_TTL_MS || value.lastObservedAtMs > Date.now()) continue;
+      // The merge under the browser lock may see other tabs' updates. Only
+      // reuse a report from this refresh if the entire saved event matches.
+      const known = checked[key]?.report;
+      const report = known && JSON.stringify(known.event) === JSON.stringify(value.event)
+        ? known : await parseStatsEvent(value.event);
       if (report?.coordinate === key) coords[key] = { report, lastObservedAtMs: value.lastObservedAtMs };
-    }));
+      // Signature checks are synchronous. Give input and paint a turn on long histories.
+      if (Date.now() - slice >= 12) {
+        await (scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0)));
+        slice = Date.now();
+      }
+    }
     return coords;
   } catch { return {}; }
 }
@@ -155,7 +166,7 @@ async function readStatsCache(): Promise<Record<string, CachedCoord>> {
 async function updateStatsCache(coords: Record<string, CachedCoord>): Promise<Record<string, CachedCoord>> {
   if (typeof window === "undefined") return coords;
   const persist = async () => {
-    const merged = retainFreshCachedCoords(mergeCachedCoords(await readStatsCache(), coords));
+    const merged = retainFreshCachedCoords(mergeCachedCoords(await readStatsCache(coords), coords));
     try {
       window.localStorage.setItem(STATS_CACHE_KEY, JSON.stringify({ coords: Object.fromEntries(
         Object.entries(merged).map(([key, value]) => [key, { lastObservedAtMs: value.lastObservedAtMs, event: value.report.event }]),
@@ -232,6 +243,16 @@ async function fetchStatsSnapshots(
   const relayStatuses = createInitialRelayStatuses();
   const seen = new Set<string>();
   let historyIncomplete = false;
+  let preview: ReturnType<typeof setTimeout> | undefined;
+  // Give slow pages a chance to paint, without rebuilding the whole chart
+  // on every receipt or waiting for a relay to finish a page.
+  const schedulePreview = () => {
+    if (!onProgress || preview !== undefined) return;
+    preview = setTimeout(() => {
+      preview = undefined;
+      if (!signal?.aborted) onProgress({ coords: { ...coords }, relayStatuses: { ...relayStatuses }, historyIncomplete });
+    }, 250);
+  };
   const now = Math.floor(Date.now() / 1000);
   const oldest = Math.floor(completedRange("365d").start / 1000) - 7 * DAY_MS / 1000;
   type Page = { count: number; fresh: number; oldest: number; failure?: "error" | "timeout" };
@@ -272,8 +293,12 @@ async function fetchStatsSnapshots(
           if (!report) return;
           const candidate = { report, lastObservedAtMs: Date.now() };
           const current = coords[report.coordinate];
-          coords[report.coordinate] = current && !reportWins(report, current.report)
-            ? { ...current, lastObservedAtMs: candidate.lastObservedAtMs } : candidate;
+          if (current && !reportWins(report, current.report)) {
+            coords[report.coordinate] = { ...current, lastObservedAtMs: candidate.lastObservedAtMs };
+          } else {
+            coords[report.coordinate] = candidate;
+            schedulePreview();
+          }
         }));
       },
       oneose() {
@@ -304,7 +329,6 @@ async function fetchStatsSnapshots(
       // Older reports after a page that only repeated one second mean that page
       // was cut short, so more reports from that second may exist.
       if (steppedPastTies && page.count > 0) historyIncomplete = true;
-      onProgress?.({ coords: { ...coords }, relayStatuses: { ...relayStatuses }, historyIncomplete });
       if (page.count === 0) break;
       steppedPastTies = page.fresh === 0;
       if (page.fresh > 0) {
@@ -323,7 +347,10 @@ async function fetchStatsSnapshots(
   try {
     await Promise.all(Object.values(relayStatuses).map((relay) => walkRelay(relay.url)));
     return { coords, relayStatuses, historyIncomplete };
-  } finally { pool.close(RELAYS); }
+  } finally {
+    clearTimeout(preview);
+    pool.close(RELAYS);
+  }
 }
 
 function queryDataFromFetch(
@@ -344,16 +371,20 @@ async function fetchStatsSnapshotsWithFallback(
   // one bounded query instead of another round of pagination. Cached names are
   // the floor: a relay that answers nothing this round must not downgrade a
   // named provider back to its node id.
-  const labelsPromise = fetchProviderLabels();
   const cachedLabels = readProviderLabelsCache();
   if (Object.keys(cachedCoords).length) onProgress?.(queryDataFromFetch({ coords: cachedCoords, relayStatuses: createInitialRelayStatuses(), historyIncomplete: false }, cachedLabels, null));
   try {
-    const live = await fetchStatsSnapshots(cachedCoords, signal, (data) => {
-      if (Object.keys(data.coords).length) onProgress?.(queryDataFromFetch(data, cachedLabels, null));
-    });
-    const labels = { ...cachedLabels, ...await labelsPromise };
+    const publish = onProgress && ((data: StatsFetchData) => onProgress(queryDataFromFetch(data, cachedLabels, null)));
+    const reports = fetchStatsSnapshots(cachedCoords, signal, publish);
+    const labelsPromise = fetchProviderLabels();
+    const live = await reports;
+    if (signal?.aborted) throw createAbortError();
+    // A label query can outlive an otherwise complete report walk.
+    if (Object.keys(live.coords).length) publish?.(live);
+    const [coords, announcements] = await Promise.all([updateStatsCache(live.coords), labelsPromise]);
+    const labels = { ...cachedLabels, ...announcements };
     writeProviderLabelsCache(labels);
-    return queryDataFromFetch({ ...live, coords: await updateStatsCache(live.coords) }, labels, Date.now());
+    return queryDataFromFetch({ ...live, coords }, labels, Date.now());
   } catch (error) {
     if (isAbortError(error)) throw error;
     // Cached reports keep their labels when the network half-fails.

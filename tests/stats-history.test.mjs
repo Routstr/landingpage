@@ -323,3 +323,33 @@ test("a relay that stops answering on a later page keeps its earlier reports as 
   assert.equal(result.historyIncomplete, true);
   assert.equal(result.relayStatuses["wss://test.invalid"].state, "timeout");
 });
+
+test("progress on an unfinished page requires a valid report and stops on cancellation", async () => {
+  const controller = new AbortController();
+  const h = harness(({ callbacks }) => {
+    callbacks.onevent({ ...fixture, id: "0".repeat(64) });
+    callbacks.onevent(fixture);
+    // No EOSE. A slow relay may send reports for several seconds.
+  }, { timeScale: 10 });
+  const frames = [];
+  const response = h.fetch({}, controller.signal, ({ coords }) => {
+    frames.push(Object.values(coords).map(({ report }) => report.event.id));
+    controller.abort();
+  });
+  await assert.rejects(response, { name: "AbortError" });
+  assert.deepEqual(frames, [[fixture.id]]);
+  assert.equal(h.subscriptionsClosed, 1);
+});
+
+test("cache merge reuses only an identical checked report, including across tabs", async () => {
+  const h = harness();
+  const report = await parseStatsEvent(fixture, NOW);
+  const seen = { [report.coordinate]: { report, lastObservedAtMs: NOW - 2000 } };
+  await h.writeCache(seen);
+  const again = await h.writeCache(seen);
+  assert.ok(again[report.coordinate].report === report);
+  const entry = { event: { ...report.event, sig: "0".repeat(128) }, lastObservedAtMs: NOW };
+  h.storage.set("stats_snapshots_cache_v3", JSON.stringify({ coords: { [report.coordinate]: entry } }));
+  const merged = await h.writeCache(seen);
+  assert.equal(merged[report.coordinate].lastObservedAtMs, NOW - 2000);
+});
