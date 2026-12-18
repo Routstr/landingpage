@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 const description =
-  "What runs through Routstr: requests, sats paid to nodes and tokens, day by day, by model and by node, from the usage reports the nodes sign.";
+  "Explore requests, sats paid and token usage by model and node, based on signed reports from the Routstr network.";
 
 export const metadata: Metadata = {
   // the root layout adds " | Routstr"
