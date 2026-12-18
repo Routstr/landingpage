@@ -3,6 +3,7 @@ import { RoutstrMark } from "@/components/RoutstrMark";
 import "@/components/layout/shell.css";
 
 const links = [
+  { text: "Book access", href: "/book" },
   { text: "Models", href: "/models" },
   { text: "Providers", href: "/providers" },
   { text: "Prices", href: "/prices" },

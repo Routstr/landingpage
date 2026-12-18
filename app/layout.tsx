@@ -4,6 +4,8 @@ import localFont from "next/font/local";
 import { ReviewSession } from "@/context/ReviewSession";
 import { PricingProvider } from "./contexts/PricingContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { StructuredData } from "@/components/StructuredData";
+import { ORIGIN } from "@/lib/site-facts";
 
 const mono = localFont({
   src: "./fonts/GeistMonoLatin.woff2",
@@ -81,6 +83,21 @@ export const metadata: Metadata = {
   icons: {
     icon: "/icon.svg",
   },
+  // The index files are declared once, here. Each page adds its own canonical
+  // and its own markdown twin with pageAlternates().
+  alternates: {
+    types: {
+      "text/plain": [
+        { url: "/llms.txt", title: "llms.txt" },
+        { url: "/llms-full.txt", title: "llms-full.txt" },
+      ],
+    },
+  },
+  other: {
+    // Read by clients that follow the llms.txt proposal's discovery idea
+    // before they parse a page.
+    describedby: `${ORIGIN}/llms.txt`,
+  },
 };
 
 export const viewport: Viewport = {
@@ -110,6 +127,9 @@ export default function RootLayout({
         suppressHydrationWarning
         className="antialiased min-h-screen bg-background text-muted-foreground selection:bg-foreground/20 selection:text-foreground"
       >
+        {/* The site's entity, services, hours, rating and booking action, on
+            every page: an agent that lands anywhere can read what this is. */}
+        <StructuredData url={ORIGIN} services={["api", "daemon", "teams", "chat", "sell", "book"]} reviews />
         <ThemeProvider>
           <PricingProvider>
             <ReviewSession>{children}</ReviewSession>

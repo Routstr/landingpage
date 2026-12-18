@@ -1,26 +1,13 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
 
 export const metadata: Metadata = {
+  alternates: pageAlternates("/openclaw"),
   title: "OpenClaw",
   description:
-    "Deploy your own OpenClaw AI agent in under 5 minutes with a single Bitcoin Lightning payment. Self-hosted, private, and powerful.",
-  openGraph: {
-    title: "OpenClaw Setup - Run Your Own AI Agent",
-    description:
-      "Deploy your own OpenClaw AI agent in under 5 minutes with a single Bitcoin Lightning payment.",
-    url: "https://routstr.com/openclaw",
-  },
-  twitter: {
-    title: "OpenClaw Setup - Run Your Own AI Agent",
-    description:
-      "Deploy your own OpenClaw AI agent in under 5 minutes with a single Bitcoin Lightning payment.",
-  },
+    "Run the OpenClaw agent on a machine that pays for its model calls with Routstr: install, point it at a node, and top up in sats.",
 };
 
-export default function OpenClawLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function OpenClawLayout({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }

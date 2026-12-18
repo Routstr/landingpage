@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
+import { StructuredData } from "@/components/StructuredData";
+import { ORIGIN } from "@/lib/site-facts";
 
 const description =
   "What a typical request costs on every Routstr node, and which node apps send it to.";
 
 export const metadata: Metadata = {
+  alternates: pageAlternates("/prices"),
   title: "Prices",
   description,
   openGraph: {
@@ -22,5 +26,10 @@ export default function PricesLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return (
+    <>
+      <StructuredData url={`${ORIGIN}/prices`} services={["api"]} />
+      {children}
+    </>
+  );
 }

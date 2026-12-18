@@ -57,6 +57,21 @@ context/             # React contexts (e.g., NostrContext)
 
 - Tailwind CSS v4 using `@tailwindcss/postcss` config. Global styles live in `app/globals.css`.
 
+## Agent readiness
+
+The site is written to be read and acted on by AI agents as well as people:
+
+- **JSON-LD** (`lib/structured-data.ts`, rendered server-side from `components/StructuredData.tsx`): one `@graph` per page with `Organization`, `ContactPoint`, `OpeningHoursSpecification`, `AggregateRating` (an editorial count of the public endorsements the site quotes), `Service` + `Offer` for each thing Routstr sells, a `ReserveAction` for the booking entry point, and a `FAQPage` on the pages that show the questions.
+- **`/book`** (`app/book/page.tsx`, `components/book/Book.tsx`): the self-serve way in — pick a node and an amount, pay a Lightning invoice, take the key. No account and nothing to wait for.
+- **`/llms.txt` and `/llms-full.txt`** (`lib/markdown-content.ts`): the site as a curated markdown index, and every page's text in one file.
+- **`/robots.txt`** (`app/robots.ts`): a sitemap directive plus an explicit group for each named AI crawler.
+- **`/sitemap.xml`** (`app/sitemap.ts`): the editorial pages, each blog post, and every markdown twin.
+- **Markdown for agents** (`app/md/[[...path]]/route.ts`, rewrite in `next.config.ts`): each page answers `Accept: text/markdown` with its markdown at the same URL (`Vary: Accept`), and has a twin at `/md/<path>.md` for clients that cannot negotiate. The home page's twin is `/md/index.md`.
+
+Prices in the schema and in the markdown are read from the live nodes at build time (`lib/market-facts.ts`). If no node answers, they say so rather than quoting a stale number, and the build still succeeds.
+
+Run the tests with `node --test tests/*.test.mjs`; `tests/agent-readiness.test.mjs` covers the builders above.
+
 ## Deployment
 
 This app is configured for static export (client-only runtime) via:

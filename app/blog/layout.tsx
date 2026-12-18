@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { pageAlternates } from "@/lib/page-meta";
 
 export const metadata: Metadata = {
+  alternates: pageAlternates("/blog"),
   title: "Blog",
   description:
     "Updates, guides, and announcements from the Routstr team. Learn about decentralized AI, OpenClaw, and more.",

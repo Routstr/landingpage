@@ -7,6 +7,18 @@ that discovers the cheapest available AI provider, routes requests, and pays nod
 This file is for AI agents/assistants. Use it to onboard any user onto Routstr quickly.
 The human-facing instructions live at <https://routstr.com/routstrd>.
 
+The rest of the machine-readable surface, for an agent that wants to buy rather than
+install:
+
+- <https://routstr.com/llms.txt> — the site as a curated index (start here).
+- <https://routstr.com/llms-full.txt> — every page's text in one file.
+- <https://routstr.com/book> — buy access with no account: pick a node and an amount, pay a
+  Lightning invoice, take the key. Nothing to wait for; the service answers at any hour.
+- <https://routstr.com/prices> — every model's price at every node. Read this before quoting a cost.
+- <https://routstr.com/md/book.md> — the same booking page as markdown; that one is at
+  `/md/book.md`, and every other page is at `/md/<path>.md` (the home page at `/md/index.md`).
+- Any page answers `Accept: text/markdown` with that markdown at the same URL.
+
 ## TL;DR — 3 commands
 
 ```bash

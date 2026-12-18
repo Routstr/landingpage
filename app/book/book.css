@@ -1,0 +1,493 @@
+/* Book access: the facts an agent needs, then the three steps of the flow in
+   the same quiet lines as the rest of the site. No boxes except where an input
+   has to be one. */
+
+.bk-page {
+  --faint: var(--dim);
+}
+
+/* ── the facts under the lede ───────────────────────────────────────────── */
+
+.bk-facts {
+  display: grid;
+  gap: 18px clamp(24px, 4vw, 56px);
+  margin: clamp(28px, 5vh, 48px) 0 clamp(24px, 4vh, 40px);
+  animation: pg-in 1000ms ease 460ms both;
+}
+@media (min-width: 860px) {
+  .bk-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.bk-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 30rem;
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+}
+.bk-facts small {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.bk-facts b {
+  color: var(--ink);
+  font-size: clamp(1rem, 1.4vw, 1.15rem);
+  font-weight: 500;
+  letter-spacing: -0.012em;
+}
+.bk-facts span {
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.bk-facts a,
+.bk-page a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--hair);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 200ms;
+}
+.bk-facts a:hover,
+.bk-page a:hover {
+  text-decoration-color: var(--gold);
+}
+
+/* ── the flow ───────────────────────────────────────────────────────────── */
+
+.bk {
+  max-width: 56rem;
+  margin-top: clamp(8px, 2vh, 20px);
+  animation: pg-in 1000ms ease 540ms both;
+}
+
+.bk-steps {
+  display: flex;
+  gap: clamp(14px, 3vw, 34px);
+  margin: 0 0 clamp(20px, 3.4vh, 32px);
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.bk-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--faint);
+  transition: color 240ms;
+}
+.bk-steps i {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--hair);
+  font-style: normal;
+  font-size: 11px;
+  transition: background-color 240ms, box-shadow 240ms, color 240ms;
+}
+.bk-steps li[data-now] {
+  color: var(--ink);
+}
+.bk-steps li[data-now] i {
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--background);
+}
+.bk-steps li[data-done] i {
+  box-shadow: inset 0 0 0 1px var(--gold);
+  color: var(--gold);
+}
+
+.bk-form {
+  display: grid;
+  gap: clamp(22px, 4vh, 34px);
+}
+.bk-form fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.bk-form legend,
+.bk-label {
+  margin-bottom: 12px;
+  padding: 0;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* the nodes, as a column of lines with a radio each */
+.bk-node-list {
+  display: grid;
+  gap: 2px;
+}
+@media (min-width: 700px) {
+  .bk-node-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 26px;
+  }
+}
+.bk-node-list label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hair);
+  cursor: pointer;
+  transition: color 200ms, border-color 200ms;
+}
+.bk-node-list label:hover {
+  border-color: var(--faint);
+}
+.bk-node-list label[data-on] {
+  border-color: var(--ink);
+}
+.bk-node-list input {
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--ink);
+}
+.bk-node-list b {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+.bk-node-list span {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.bk-other-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 30rem;
+  margin-top: 18px;
+}
+.bk-other-node small {
+  color: var(--faint);
+  font-size: 13px;
+}
+.bk-other-node input {
+  height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--background) 62%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+}
+.bk-other-node input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.bk-other-node input[aria-invalid] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff6b6b 70%, transparent);
+}
+.bk-other-node em {
+  color: color-mix(in srgb, #ff6b6b 80%, var(--ink));
+  font-size: 13px;
+  font-style: normal;
+}
+
+.bk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bk-chips button {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  transition: box-shadow 200ms, color 200ms, background-color 200ms;
+}
+.bk-chips button:hover {
+  box-shadow: inset 0 0 0 1px var(--faint);
+  color: var(--ink);
+}
+.bk-chips button[aria-pressed="true"] {
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--background);
+}
+.bk-other-amount {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.bk-other-amount input {
+  width: 7ch;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.bk-other-amount span {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.bk-hint {
+  max-width: 34rem;
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+/* ── the button that starts it ──────────────────────────────────────────── */
+
+.bk-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.bk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 24px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--background);
+  font-size: 15px;
+  font-weight: 500;
+  transition: opacity 200ms, transform 200ms;
+}
+.bk-btn:hover {
+  transform: translateY(-1px);
+}
+.bk-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+  transform: none;
+}
+.bk-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.bk-go p {
+  max-width: 22rem;
+  margin: 0;
+  color: var(--faint);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.bk-spin {
+  animation: bk-turn 900ms linear infinite;
+}
+@keyframes bk-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.bk-say {
+  max-width: 34rem;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #ff6b6b 12%, transparent);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+/* ── the invoice, and the key ───────────────────────────────────────────── */
+
+.bk-pay,
+.bk-done {
+  display: grid;
+  gap: clamp(20px, 4vw, 40px);
+  animation: pg-in 600ms ease both;
+}
+@media (min-width: 760px) {
+  .bk-pay {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+}
+.bk-qr {
+  display: grid;
+  width: 200px;
+  height: 200px;
+  place-items: center;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--ink);
+}
+.bk-invoice {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+.bk-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+}
+.bk-label svg {
+  width: 15px;
+  height: 15px;
+  color: var(--gold);
+}
+.bk-wait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  color: var(--dim);
+  font-size: 14px;
+}
+.bk-wait svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.bk-bolt,
+.bk-key {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.bk-key {
+  font-size: 15px;
+}
+.bk-pay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
+}
+.bk-pay-actions button,
+.bk-pay-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dim);
+  text-decoration: none;
+  transition: color 200ms;
+}
+.bk-pay-actions button:hover,
+.bk-pay-actions a:hover {
+  color: var(--ink);
+}
+.bk-pay-actions svg {
+  width: 14px;
+  height: 14px;
+}
+.bk-curl {
+  overflow-x: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bk-done .bk-btn {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+/* ── the questions, and the agent's way ─────────────────────────────────── */
+
+.bk-faq,
+.bk-agent {
+  max-width: 56rem;
+  margin-top: clamp(52px, 10vh, 96px);
+  padding-top: clamp(24px, 4vh, 36px);
+  border-top: 1px solid var(--hair);
+}
+.bk-faq h2,
+.bk-agent h2 {
+  margin: 0 0 clamp(16px, 2.6vh, 24px);
+  color: var(--ink);
+  font-size: clamp(1.35rem, 2.6vw, 1.9rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.bk-faq dl {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+.bk-faq dl > div {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.bk-faq dt {
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 500;
+}
+.bk-faq dd {
+  max-width: 46rem;
+  margin: 8px 0 0;
+  color: var(--dim);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.bk-agent p {
+  max-width: 46rem;
+  margin: 0 0 16px;
+  color: var(--dim);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.bk-agent pre {
+  overflow-x: auto;
+  margin: 0 0 16px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+}

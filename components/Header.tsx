@@ -23,6 +23,7 @@ const primary: NavLink[] = [
 ];
 
 const more: NavLink[] = [
+  { title: "Book access", href: "/book", note: "Start in minutes, no account" },
   { title: "Hosted Daemon", href: "https://github.com/Routstr/routstrd-remote", note: "One daemon for a team", external: true },
   { title: "Top-Up", href: "/topup", note: "Fund an API key" },
   { title: "Capabilities", href: "/capabilities", note: "What Routstr can do" },
