@@ -12,6 +12,11 @@ export const share = (part: number, total: number) => {
   return ratio > 0 && ratio < 1 ? "<1%" : Math.round(ratio) + "%";
 };
 
+/** The last day of a daily chart is yesterday, and while fewer nodes have reported it than the day
+    before, it is still filling in. */
+const soFar = (reporting: number[], index: number, periods: StatsDay[]) =>
+  index === periods.length - 1 && index > 0 && !periods[index].period_end && reporting[index] < reporting[index - 1];
+
 function date(period: StatsDay) {
   const start = shortDate.format(Date.parse(period.timestamp));
   if (!period.period_end) return start;
@@ -40,7 +45,7 @@ function Reader({ periods, reporting, heights, total, series, unit, selected, on
   const missing = over !== null && !reporting[index];
   const title = over === null ? "Period total" : date(periods[index]);
   const reporters = reporting[index];
-  const sources = `${reporters} ${reporters === 1 ? "node" : "nodes"} reported`;
+  const sources = `${reporters} ${reporters === 1 ? "node" : "nodes"} reported${soFar(reporting, index, periods) ? " so far" : ""}`;
   const detail = !reporters ? "No reports" : `${exact.format(heights[index])} ${unit}, ${sources}`;
   return (
     <>
@@ -98,7 +103,8 @@ export function UsageChart(props: ChartProps) {
       <div className="st-plot" aria-hidden="true">
         {lines.map((line) => <div key={line} className="st-line" style={{ bottom: 100 * line / top + "%" }}><span>{count(line)}</span></div>)}
         {heights.map((height, index) => (
-          <div key={periods[index].timestamp} className="st-slot" data-missing={!props.reporting[index] || undefined}>
+          <div key={periods[index].timestamp} className="st-slot" data-missing={!props.reporting[index] || undefined}
+            data-sofar={soFar(props.reporting, index, periods) || undefined}>
             <div className="st-bar" style={{ height: 100 * height / top + "%" }}>
               {series.map(({ name, color, values, rest }) => values[index] > 0 &&
                 <i key={rest ? "rest" : "part:" + name} style={{ flex: values[index], background: color }} />)}
@@ -106,7 +112,7 @@ export function UsageChart(props: ChartProps) {
           </div>
         ))}
         <div className="st-days">
-          {ticks.map((i) => <span key={i}>{shortDate.format(Date.parse(periods[i].timestamp))}</span>)}
+          {ticks.map((i) => <span key={i}>{i === periods.length - 1 && !periods[i].period_end ? "Yesterday" : shortDate.format(Date.parse(periods[i].timestamp))}</span>)}
         </div>
       </div>
       <Reader {...props} />

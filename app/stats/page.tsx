@@ -420,7 +420,6 @@ const DIM = "color-mix(in srgb, var(--foreground) 13%, transparent)";
 const PARTS = 4;
 const PAGE_SIZE = 10;
 const empty = (bars: number): Row => ({ requests: 0, sats: 0, tokens: 0, bars: Array.from({ length: bars }, () => [0, 0, 0]) });
-const each = (value: number) => (value >= 10 ? Math.round(value).toString() : value >= 0.1 ? value.toFixed(1) : value > 0 ? "<0.1" : "0");
 
 /**
  * One name for a model on this page, however a node spells it. The reports name the same model
@@ -736,12 +735,11 @@ function StatsPageContent() {
       total: rest.reduce((sum, v) => sum + v, 0), rest: true,
     });
   }
-  const tokensEach = totals.requests > 0 ? totals.tokens / totals.requests : null;
-  const notes = {
-    requests: totals.requests && totals.requests < range.days ? "<1 per day" : count(totals.requests / range.days) + " per day",
-    sats: totals.requests ? each(totals.sats / totals.requests) + " per request" : "—",
-    tokens: tokensEach === null ? "—" : count(tokensEach) + " per request",
-  };
+  // Yesterday on its own, whatever the period. The chart's lighter last bar says while it is still filling in.
+  const lastDay = useMemo(() => selectStats(node ? [node] : visible,
+    completedRange("1d", today ? Date.parse(`${today}T00:00:00Z`) : 0), "daily"), [node, visible, today]);
+  const day = lastDay.metrics[0];
+  const yesterday = lastDay.hasData ? { requests: day.total_successful, sats: day.total_revenue_msats / 1000, tokens: day.total_tokens } : null;
   const relays = Object.values(data?.relayStatuses ?? {});
   const partial = selection.reportedProviderDays < selection.expectedProviderDays || selection.completeProviderDays < selection.reportedProviderDays;
   const status = isFetching ? (data ? "Updating reports" : "Fetching reports")
@@ -809,7 +807,8 @@ function StatsPageContent() {
                 {MODES.map(({ id, label }) => (
                   <button key={id} type="button" className="st-num" aria-pressed={mode === id}
                     title={totals[id].toLocaleString("en-US")} onClick={() => change({ show: id })}>
-                    <span>{label}</span><b>{count(totals[id])}</b><small>{notes[id]}</small>
+                    <span>{label}</span><b>{count(totals[id])}</b>
+                    {yesterday && <small>yesterday {count(yesterday[id])}</small>}
                   </button>
                 ))}
               </div>

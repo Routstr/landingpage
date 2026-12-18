@@ -197,6 +197,8 @@
   overflow: hidden;
 }
 .st-bar i { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--background) 50%, transparent); }
+/* yesterday, while not every node has reported it yet */
+.st-slot[data-sofar] .st-bar { opacity: 0.5; }
 .st-slot[data-missing]::after {
   content: "";
   background: var(--label);
