@@ -9,14 +9,20 @@ import { useNodeLists } from "@/lib/use-node-lists";
 import { NodePicker, type Listed } from "./NodePicker";
 import {
   ask,
+  balanceInfo,
+  checkWithdrawal,
+  claimWithdrawal,
   cleanNode,
+  createInvoice,
   hostOf,
+  invoiceMatches,
+  invoiceState,
   keyOfToken,
   NodeError,
   paysAddresses,
+  validKey,
   type Created,
-  type Info,
-  type Invoice,
+  type InvoiceState,
   type InvoiceStatus,
   type Refund,
   type Topup,
@@ -44,14 +50,14 @@ type Card =
       sats: number;
       until: number;
       create: boolean;
-      state: "waiting" | "landing" | "expired" | "stuck";
+      state: InvoiceState;
     }
   | {
       kind: "token";
       node: string;
       token: string;
       /** How much the token holds, in `unit` (sats when it says nothing). */
-      sats: number;
+      sats: number | null;
       unit?: string;
       change: boolean;
       /** With change: what the node did add to the key (null when it did not say). */
@@ -60,11 +66,11 @@ type Card =
   | { kind: "added"; sats: number | null; node?: string }
   | { kind: "key"; node: string; key: string }
   /** A take-out the node was asked for and whose answer has not come: kept, so it can be asked again. */
-  | { kind: "out"; node: string; to: string | null }
-  | { kind: "sent"; sats: number; to: string; done: boolean };
+  | { kind: "out"; node: string; to: string | null; requestId?: string; unconfirmed?: boolean }
+  | { kind: "sent"; sats: number; to: string };
 type InvoiceCard = Extract<Card, { kind: "invoice" }>;
 type Look =
-  | { at: string; state: "ok"; sats: number; spent: number }
+  | { at: string; state: "ok"; msats: number; sats: number; spent: number }
   | { at: string; state: "unknown" | "down" | "old" };
 type Busy = "invoice" | "paid" | "token" | "out" | null;
 
@@ -112,6 +118,8 @@ const put = (all: Record<string, string>, at: string, value: string) => {
 function explain(error: unknown): string {
   if (!(error instanceof NodeError)) return "Something went wrong. Try again.";
   switch (error.code) {
+    case "refund_new_id_required":
+      return "This take-out failed. Your balance was restored. Check the amount before starting a new take-out.";
     case "refund_in_progress":
       return "A take-out for this key is already running. Try again in a minute.";
     case "refund_ongoing_requests":
@@ -353,18 +361,19 @@ export function TopUp() {
 
   // the balance, asked of the picked node only, once the key looks like one
   const at = `${node} ${nodeKey}`;
-  const keyShape = /^sk-\S+$/.test(nodeKey);
+  const keyShape = validKey(nodeKey);
   useEffect(() => {
     if (!node || !keyShape) return;
     let live = true;
     const timer = window.setTimeout(async () => {
       try {
-        const info = await ask<Info>(node, "/v1/balance/info", { key: nodeKey });
+        const info = await balanceInfo(node, nodeKey);
         if (!live) return;
         setLook({
           at,
           state: "ok",
-          sats: toSats(info.balance),
+          msats: info.balance,
+          sats: inSats(info.balance),
           spent: toSats(info.total_spent),
         });
         // the node knows the key: from now on it is that node's key
@@ -410,7 +419,8 @@ export function TopUp() {
      otherwise the card shows the state the node gave. Answers "paid", or that state. */
   const settle = useCallback(
     (invoice: InvoiceCard, found: InvoiceStatus): "paid" | InvoiceCard["state"] => {
-      if (found.status === "paid" && (!invoice.create || found.api_key)) {
+      const state = invoiceState(invoice, found);
+      if (state === "paid") {
         if (found.api_key && invoice.create) gotKey(invoice.node, found.api_key);
         else {
           setCard({ kind: "added", sats: invoice.sats, node: invoice.node });
@@ -418,16 +428,6 @@ export function TopUp() {
         }
         return "paid";
       }
-      const state =
-        found.status === "expired"
-          ? "expired"
-          : found.status === "reconciliation_required"
-            ? "stuck"
-            : found.status === "pending"
-              ? invoice.state === "expired"
-                ? "expired"
-                : "waiting"
-              : "landing";
       if (state !== invoice.state) setCard({ ...invoice, state });
       return state;
     },
@@ -438,7 +438,7 @@ export function TopUp() {
      One past its hour is still watched, seldom, for the day the node still takes a late payment. */
   const watched = card?.kind === "invoice" ? card : null;
   useEffect(() => {
-    if (!watched) return;
+    if (!watched || busy === "paid") return;
     let live = true;
     let timer = 0;
     const check = async () => {
@@ -466,7 +466,7 @@ export function TopUp() {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [watched, settle]);
+  }, [watched, settle, busy]);
 
   /* "I paid it": the node looks for the payment of this invoice now, past its day too. */
   const recover = (invoice: InvoiceCard) =>
@@ -493,13 +493,15 @@ export function TopUp() {
         ? "Save the new key first, then go on."
         : card?.kind === "out"
           ? "A take-out is not finished. Ask the node again first."
-          : card?.kind === "invoice" && card.create
-            ? card.state === "stuck"
-              ? "Your new key comes with this invoice, once its node has finished it."
-              : "Your new key comes with this invoice. Drop it to start again."
+          : card?.kind === "invoice"
+            ? card.create
+              ? card.state === "stuck"
+                ? "Your new key comes with this invoice, once its node has finished it."
+                : "Your new key comes with this invoice. Drop it to start again."
+              : "Finish this invoice or close it before starting another payment."
             : "";
   const canAdd = (status === "ok" || status === "nokey") && !busy && !hold;
-  const canOut = !!known?.sats && !busy && !hold;
+  const canOut = !!known && known.msats >= 1000 && !busy && !hold;
 
   const run = async (what: Busy, job: () => Promise<void>) => {
     setBusy(what);
@@ -514,10 +516,7 @@ export function TopUp() {
 
   const getInvoice = () =>
     run("invoice", async () => {
-      const made = await ask<Invoice>(node, "/v1/balance/lightning/invoice", {
-        key: nodeKey || undefined,
-        body: { amount_sats: amount, purpose: nodeKey ? "topup" : "create" },
-      });
+      const made = await createInvoice(node, nodeKey, amount);
       setCard({
         kind: "invoice",
         node,
@@ -538,8 +537,11 @@ export function TopUp() {
           key: nodeKey,
           body: { cashu_token: cashu },
           wait: 60_000,
-        });
-        const change = added.change_token;
+        }).finally(refresh);
+        const change = typeof added.change_token === "string" ? added.change_token : null;
+        if (!change && (!Number.isSafeInteger(added.msats) || added.msats < 0 || added.change_amount)) {
+          throw new NodeError("Deposit amount unconfirmed. Check the updated balance before using the token again.", 0);
+        }
         // a node that does not say how much it added gets no number made up for it
         const credited = Number.isFinite(added.msats) ? inSats(added.msats) : null;
         // change comes in the unit of the mint it is from: sats, msats, or something else that is named as it is
@@ -557,12 +559,12 @@ export function TopUp() {
               }
             : { kind: "added", sats: credited, node }
         );
-        refresh();
       } else {
         const made = await ask<Created>(node, "/v1/balance/create", {
           body: { initial_balance_token: cashu },
           wait: 60_000,
         });
+        if (!validKey(made.api_key)) throw new NodeError("The node returned no usable key. Keep your token.", 0);
         gotKey(node, made.api_key);
       }
       setToken("");
@@ -577,6 +579,7 @@ export function TopUp() {
         body: { initial_balance_token: cashu },
         wait: 60_000,
       });
+      if (!validKey(made.api_key)) throw new NodeError("The node returned no usable key. Keep your token.", 0);
       change((now) => ({
         keys: now.keys[node] === key ? put(now.keys, node, "") : now.keys,
         drafts: now.drafts[node] === key ? put(now.drafts, node, "") : now.drafts,
@@ -584,44 +587,59 @@ export function TopUp() {
       gotKey(node, made.api_key);
     });
 
-  // everything left on the key, to a Lightning address or as a Cashu token; asking again is safe, the node answers with the same payout
-  /* Everything left on the key, to a Lightning address or as a Cashu token. The node may pay out
-     and its answer still not arrive (a reload, a lost connection): what was asked is stored before
-     the request leaves, and stays until an answer has come. Asking again is safe: the node answers
-     with the same payout, never a second one, also when the balance is already zero. */
-  const takeOut = (to: string | null, from = node) =>
+  const takeOut = (to: string | null, retry?: Extract<Card, { kind: "out" }>) =>
     run("out", async () => {
-      const asked: Card = { kind: "out", node: from, to };
-      const text = JSON.stringify(asked);
-      if (save(KEPT, text)) keptCard.current = text;
-      setCard(asked);
-      let paid: Refund;
+      const from = retry?.node ?? node;
+      const payoutKey = retry ? keys[from] : nodeKey;
+      if (!payoutKey || (!retry && !known)) return;
+      const payment = !retry && known ? { msats: known.msats, to } : undefined;
       try {
-        paid = await ask<Refund>(from, "/v1/balance/refund", {
-          key: keys[from] ?? nodeKey,
-          body: to ? { lightning_address: to } : {},
-          wait: 90_000,
-        });
+        if (payment) await checkWithdrawal(from, payoutKey, payment.msats);
       } catch (error) {
-        // the node said no, and is not at it already: nothing went out, so there is nothing to ask for again
-        const said = error instanceof NodeError ? error : null;
-        if (said && said.status >= 400 && said.status < 500 && said.code !== "refund_in_progress") setCard(null);
-        // the node may have paid out all the same: the balance shown is asked again before "Not now" is offered
         setLook(null);
         refresh();
         throw error;
       }
-      const sats = paid.sats ? Number(paid.sats) : toSats(Number(paid.msats ?? 0));
-      setCard(
-        paid.token
-          ? { kind: "token", node: from, token: paid.token, sats, change: false }
-          : {
-              kind: "sent",
-              sats,
-              to: paid.recipient ?? to ?? "",
-              done: paid.status === "paid",
-            }
-      );
+      if (book.current.keys[from] !== payoutKey || (!retry && pickedNow.current !== from)) {
+        throw new NodeError("The key or node changed. Check the balance again.", 0);
+      }
+      const asked: Card = retry ?? { kind: "out", node: from, to, requestId: crypto.randomUUID() };
+      if (!retry) {
+        const text = JSON.stringify(asked);
+        if (!save(KEPT, text)) {
+          throw new NodeError("Could not save the recovery ID. Allow browser storage or free up space before taking out funds.", 0);
+        }
+        keptCard.current = text;
+      }
+      setCard(asked);
+      let paid: Refund;
+      try {
+        paid = await claimWithdrawal(from, payoutKey, asked.requestId ?? null, payment);
+      } catch (error) {
+        const said = error instanceof NodeError ? error : null;
+        const rejected = said && said.status >= 400 && said.status < 500 && said.code !== "refund_in_progress";
+        // Only a confirmed failure ends recovery. Never start another payout automatically.
+        if (said?.code === "refund_new_id_required") setCard(null);
+        else if (said?.code === "invalid_response" || (retry && rejected)) setCard({ ...asked, unconfirmed: true });
+        else if (rejected) setCard(null);
+        setLook(null);
+        refresh();
+        if (said?.status === 404 && !retry) {
+          throw new NodeError("This node needs an update to support safe take-outs. Contact its operator.", 404);
+        }
+        throw error;
+      }
+      const sats = paid.sats ? Number(paid.sats) : inSats(Number(paid.msats));
+      if (typeof paid.token === "string" && paid.token) {
+        setCard({ kind: "token", node: from, token: paid.token, sats: Number.isFinite(sats) ? sats : null, change: false });
+      } else if (paid.status === "paid" && typeof paid.recipient === "string" && paid.recipient && Number.isFinite(sats) && sats > 0) {
+        setCard({ kind: "sent", sats, to: paid.recipient });
+      } else {
+        setCard({ ...asked, unconfirmed: true });
+        setLook(null);
+        refresh();
+        throw new NodeError("Payout unconfirmed. Check your wallet or ask the node before dismissing this take-out.", 0);
+      }
       refresh();
     });
 
@@ -638,6 +656,7 @@ export function TopUp() {
   // the button pressed goes with the card, so the keyboard carries on from the card
   const clear = () => {
     setCard(null);
+    setSay("");
     cardBox.current?.focus();
   };
 
@@ -698,10 +717,12 @@ export function TopUp() {
     </button>
   );
   const closer = (label: string) => (
-    <button type="button" onClick={clear}>
+    <button type="button" disabled={!!busy} onClick={clear}>
       {label}
     </button>
   );
+
+  const payable = card?.kind === "invoice" && card.state === "waiting" && invoiceMatches(card.bolt11, card.sats);
 
   /** The card: what will happen, or what the node gave back and what can be done with it. */
   const face = ((): { title: React.ReactNode; text: React.ReactNode; code?: string; actions?: React.ReactNode } => {
@@ -729,14 +750,16 @@ export function TopUp() {
             , and never post the invoice: it can give your key.
           </>
         );
-        if (card.state === "expired") {
+        if (card.state === "expired" || (card.state === "waiting" && !payable)) {
           const until = new Date((card.until + GRACE) * 1000).toLocaleString([], {
             weekday: "short",
             hour: "2-digit",
             minute: "2-digit",
           });
           return {
-            title: "This invoice expired.",
+            title: invoiceMatches(card.bolt11, card.sats)
+              ? "This invoice expired."
+              : "This invoice amount does not match. Do not pay it.",
             text: (
               <>
                 {over !== card.id
@@ -762,7 +785,7 @@ export function TopUp() {
         return {
           title: (
             <>
-              Pay <i>{fmt(card.sats)} sats</i>
+              {payable ? "Pay " : "Paid "}<i>{fmt(card.sats)} sats</i>
               {card.create && " for a new key"}
             </>
           ),
@@ -782,12 +805,10 @@ export function TopUp() {
           code: card.bolt11,
           actions: (
             <>
-              {copyButton("invoice", card.bolt11)}
-              <a href={`lightning:${card.bolt11}`}>Open wallet</a>
+              {payable && copyButton("invoice", card.bolt11)}
+              {payable && <a href={`lightning:${card.bolt11}`}>Open wallet</a>}
               {/* a paid invoice that brings a new key is never dropped: the key can only come through it */}
-              {card.state !== "landing" &&
-                !(card.state === "stuck" && card.create) &&
-                closer(card.state === "stuck" ? "Close" : card.create ? "I did not pay" : "Start over")}
+              {payable ? closer(card.create ? "I did not pay" : "Start over") : !card.create && closer("Close")}
             </>
           ),
         };
@@ -823,10 +844,10 @@ export function TopUp() {
           title: (
             <>
               {card.change && "Your change, "}
-              <i>
-                {fmt(card.sats)} {card.unit ?? "sats"}
-              </i>
-              {!card.change && " as a Cashu token"}
+              {card.sats === null ? "Cashu token" : (
+                <i>{fmt(card.sats)} {card.unit ?? "sats"}</i>
+              )}
+              {!card.change && card.sats !== null && " as a Cashu token"}
             </>
           ),
           text: `${card.change && typeof card.added === "number" ? `${fmt(card.added)} sats were added to your key. ` : ""}Paste it into any Cashu wallet. It stays here until you say you saved it.`,
@@ -843,14 +864,14 @@ export function TopUp() {
           ? { title: "Taking out…", text: `Asking ${hostOf(card.node)}. This can take a minute.` }
           : {
               title: "This take-out is not finished.",
-              text: `${hostOf(card.node)} was asked to pay out, and its answer did not arrive. Ask again: the node gives the same payout, never a second one.`,
+              text: `${hostOf(card.node)} was asked to pay out, and its answer did not arrive. Ask again to check the original payout.`,
               actions: (
                 <>
-                  <button type="button" disabled={!!busy || !keys[card.node]} onClick={() => takeOut(card.to, card.node)}>
+                  <button type="button" disabled={!!busy || !keys[card.node]} onClick={() => takeOut(card.to, card)}>
                     Ask again
                   </button>
-                  {/* sats still on the key mean nothing was paid out: then it can also be left for later */}
-                  {card.node === node && !!known?.sats && closer("Not now")}
+                  {/* A new deposit can refill the key while the original payout still needs recovery. */}
+                  {card.unconfirmed && closer("I checked my wallet")}
                 </>
               ),
             };
@@ -858,17 +879,14 @@ export function TopUp() {
         return {
           title: (
             <>
-              {card.done ? "Sent " : "Sending "}
-              <i>{fmt(card.sats)} sats</i>
+              Sent <i>{fmt(card.sats)} sats</i>
             </>
           ),
-          text: card.done ? `to ${card.to}.` : `to ${card.to}. It can take a minute.`,
+          text: `to ${card.to}.`,
           actions: closer("Done"),
         };
     }
   })();
-
-  const qr = card?.kind === "invoice" && card.state !== "expired";
 
   return (
     <>
@@ -1065,8 +1083,8 @@ export function TopUp() {
           </p>
         </div>
 
-        <div ref={cardBox} className="tu-card" data-qr={qr || undefined} tabIndex={-1} aria-live="polite">
-          {qr && (
+        <div ref={cardBox} className="tu-card" data-qr={payable || undefined} tabIndex={-1} aria-live="polite">
+          {payable && (
             <a className="tu-qr" href={`lightning:${card.bolt11}`} aria-label="Open the invoice in a wallet">
               <QRCode value={`lightning:${card.bolt11}`.toUpperCase()} size={256} viewBox="0 0 256 256" />
             </a>
