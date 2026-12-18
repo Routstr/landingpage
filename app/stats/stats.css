@@ -59,7 +59,23 @@
 }
 .st-switch button:hover, .st-copy:hover, .st-row:hover, .st-part:is(button):hover { background: var(--subtle); }
 .st-switch button[aria-pressed=true] { background: var(--ink); color: var(--background); }
-.st-copy { min-height: 42px; justify-content: center; color: var(--ink); }
+/* copying the view is an icon: the address bar already holds the same link, and what happened
+   shows in a small bubble under it */
+.st-copy { position: relative; width: 42px; min-height: 42px; flex: none; padding: 0; justify-content: center; color: var(--ink); }
+.st-copy span {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 6;
+  background: var(--background);
+  box-shadow: 0 2px 12px #0002;
+  border-radius: 8px;
+  padding: 8px;
+  width: max-content;
+  max-width: 220px;
+  white-space: normal;
+}
+.st-copy[data-idle] span { display: none; }
 .st-context {
   flex-wrap: wrap;
   gap: 4px 16px;
@@ -326,21 +342,6 @@
   .st-header { gap: 20px; }
   .st-tools { gap: 8px; }
   .st-switch button { font-size: 13px; padding-inline: clamp(8px, 2.5vw, 15px); }
-  .st-copy { position: relative; width: 42px; flex: none; padding: 0; }
-  .st-copy span {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    z-index: 6;
-    background: var(--background);
-    box-shadow: 0 2px 12px #0002;
-    border-radius: 8px;
-    padding: 8px;
-    width: max-content;
-    max-width: 220px;
-    white-space: normal;
-  }
-  .st-copy[data-idle] span { display: none; }
   .st-context { flex-direction: column; align-items: flex-start; gap: 0; font-size: 13px; }
   .st-how summary span:first-child:not([role]) { padding: 0; border: 0; }
   .st-how summary { min-height: 32px; }
